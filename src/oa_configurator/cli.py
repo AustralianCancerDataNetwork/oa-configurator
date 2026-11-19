@@ -42,7 +42,7 @@ from .domains.resources.schema_registry import (
 from .domains.resources.sql import Dialect, connection_key
 from .domains.vector_stores.cli import vector_stores_app
 from .io import save_stack_config, write_env_file
-from .loader import active_config_path, load_stack_config
+from .loader import active_config_path, load_stack_config, load_stack_config_with_revision
 from .logging_config import configure_logging
 from .package_base import PackageConfigBase, prune_unknown_keys
 from .resolver import Resolver
@@ -210,7 +210,7 @@ def init(
             raise typer.Exit(0)
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    _save_stack_config_or_exit(StackConfig(), save=save_stack_config)
+    _save_stack_config_or_exit(StackConfig(), save=save_stack_config, expected_revision=None)
     console.print(f"[green]✓[/green] Created [dim]{config_path}[/dim]")
 
     eps = entry_points(group=ENTRY_POINT_GROUP)
@@ -256,7 +256,7 @@ def prune(
 ) -> None:
     """List [tools.*] keys that no installed package declares, and remove them with --apply."""
     try:
-        config = load_stack_config()
+        config, revision = load_stack_config_with_revision()
     except FileNotFoundError:
         err_console.print(f"[red]Config file not found:[/red] {active_config_path()}")
         raise typer.Exit(1)
@@ -274,7 +274,7 @@ def prune(
             "to a newer one sharing this file. Run with --apply to remove them."
         )
         return
-    _save_stack_config_or_exit(report.config)
+    _save_stack_config_or_exit(report.config, expected_revision=revision)
     console.print(f"\n[green]✓[/green] Removed from [dim]{active_config_path()}[/dim]")
 
 

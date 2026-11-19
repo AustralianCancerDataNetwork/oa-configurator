@@ -43,12 +43,13 @@ def _save_stack_config_or_exit(
     config: StackConfig,
     *,
     save: Callable[..., object] | None = None,
-    expected_revision: str | None = None,
+    expected_revision: str | None,
 ) -> None:
     """Save for a CLI flow, rendering filesystem failures without a traceback.
 
-    With *expected_revision*, the save is refused if the file changed since
-    that revision was read.
+    A save with an *expected_revision* is refused if the file changed since
+    that revision was read. Pass None only when no earlier read is being
+    edited, as when creating a new file.
     """
     import typer
     from rich.console import Console

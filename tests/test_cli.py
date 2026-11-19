@@ -1565,6 +1565,28 @@ class TestPrune:
         assert result.exit_code == 0, result.output
         assert load_stack_config(seeded).tools["demo_tool"] == {"backend": "b"}
 
+    def test_apply_refuses_to_overwrite_a_concurrent_change(self, seeded, monkeypatch):
+        prune_report = cli.prune_unknown_keys
+
+        def prune_then_other_writer(*args, **kwargs):
+            report = prune_report(*args, **kwargs)
+            _seed(
+                seeded,
+                StackConfig.for_session(
+                    tools={"demo_tool": {"backend": "b", "legacy": "x", "newer": "y"}}
+                ),
+            )
+            return report
+
+        monkeypatch.setattr(cli, "prune_unknown_keys", prune_then_other_writer)
+
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+
+        assert result.exit_code == 1
+        assert "Could not save configuration" in result.output
+        assert "changed after it was read" in result.output
+        assert load_stack_config(seeded).tools["demo_tool"]["newer"] == "y"
+
     def test_nothing_to_prune(self, isolated_config, monkeypatch):
         monkeypatch.setattr(cli, "_installed_package_configs", lambda: [DemoConfig])
         _seed(isolated_config, StackConfig.for_session(tools={"demo_tool": {"backend": "b"}}))

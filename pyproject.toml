@@ -41,6 +41,12 @@ postgres = [
 
 duckdb = [
   "duckdb-sqlalchemy>=1.5",
+  # <2.0.59: duckdb-sqlalchemy renders an autoincrement key's sequence as a
+  # string literal in DEFAULT nextval(...); under a schema_translate_map that
+  # literal holds a __[SCHEMA_...] placeholder, which SQLAlchemy 2.0.59+ rejects
+  # with a CompileError for every such table in a tagged schema. Lift once
+  # duckdb-sqlalchemy quotes the sequence name without render_literal_value.
+  "sqlalchemy<2.0.59",
 ]
 
 [project.scripts]

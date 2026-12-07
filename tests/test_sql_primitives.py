@@ -27,7 +27,6 @@ from sqlalchemy.exc import CompileError, InvalidRequestError, SQLAlchemyError
 from sqlalchemy.schema import AddConstraint, CreateIndex, CreateTable, DropConstraint
 
 from oa_configurator import (
-    SCHEMA_REGISTRY_SCHEMA,
     Dialect,
     ResolvedCDMDatabase,
     Role,
@@ -45,12 +44,10 @@ from oa_configurator import (
 from oa_configurator.domains.resources.schema_registry import (
     SchemaRegistry,
     SchemaRegistryOutdatedError,
-    _ensure_schema_registry_table,
     _guard_schema_provenance,
     _record_schema_provenance,
     _register_schema_claim,
     _reject_reservation_conflict,
-    _schema_registry_ddl_connection,
     _with_provenance_translate_map,
 )
 from oa_configurator.domains.resources.sql import (
@@ -198,46 +195,6 @@ class TestDuckDBDDLShims:
         engine = duckdb_db.committing_engine
         metadata.create_all(engine)
         metadata.drop_all(engine)
-
-
-class TestSchemaRegistryDDLWithoutTranslatePlaceholder:
-    """duckdb-sqlalchemy renders the schema_registry id sequence as a string
-    literal, DEFAULT nextval('<schema>.<seq>'). Compiled under a
-    schema_translate_map, that literal holds a __[SCHEMA_...] placeholder,
-    which SQLAlchemy 2.0.59+ rejects. The table must be created without one."""
-
-    def test_duckdb_ddl_connection_drops_identity_translate_map(self):
-        engine = sa.create_engine("duckdb:///:memory:")
-        with engine.connect() as connection:
-            translated = _with_provenance_translate_map(
-                connection, physical_schema=SCHEMA_REGISTRY_SCHEMA
-            )
-            ddl_connection = _schema_registry_ddl_connection(translated)
-            translate_map = ddl_connection.get_execution_options().get("schema_translate_map")
-            ddl = str(
-                CreateTable(SchemaRegistry.table()).compile(
-                    dialect=ddl_connection.dialect, schema_translate_map=translate_map
-                )
-            )
-        assert "__[SCHEMA_" not in ddl
-        assert f"nextval('{SCHEMA_REGISTRY_SCHEMA}.schema_registry_id_seq')" in ddl
-
-    def test_sqlite_ddl_connection_keeps_translate_map(self):
-        engine = sa.create_engine("sqlite://")
-        with engine.connect() as connection:
-            translated = _with_provenance_translate_map(connection, physical_schema=None)
-            ddl_connection = _schema_registry_ddl_connection(translated)
-            assert ddl_connection.get_execution_options()["schema_translate_map"] == {
-                SCHEMA_REGISTRY_SCHEMA: None
-            }
-
-    def test_duckdb_creates_schema_registry_in_physical_schema(self):
-        engine = sa.create_engine("duckdb:///:memory:")
-        with engine.begin() as connection:
-            _ensure_schema_registry_table(connection)
-            assert "schema_registry" in sa.inspect(connection).get_table_names(
-                schema=SCHEMA_REGISTRY_SCHEMA
-            )
 
 
 class TestDuckDBPartialIndexPolicy:

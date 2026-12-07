@@ -335,24 +335,7 @@ def _ensure_schema_registry_table(connection: Connection) -> Connection:
     ensure_schema(connection, physical_schema)
     connection = _with_provenance_translate_map(connection, physical_schema=physical_schema)
     if not _has_schema_registry_table(connection):
-        SchemaRegistry.table().create(bind=_schema_registry_ddl_connection(connection))
-    return connection
-
-
-def _schema_registry_ddl_connection(connection: Connection) -> Connection:
-    """The connection to create the schema_registry table on.
-
-    Where the dialect supports schemas the provenance tag translates to
-    itself, so the table is created with no schema_translate_map and its DDL
-    names the real schema. duckdb-sqlalchemy renders an autoincrement key's
-    sequence as the string literal in ``DEFAULT nextval('<schema>.<sequence>')``;
-    with a translate map active that literal holds a ``__[SCHEMA_...]``
-    placeholder, which SQLAlchemy 2.0.59 and later reject with a CompileError.
-    Without schema support (SQLite) the tag still translates to None.
-    """
-    translate_map = connection.get_execution_options().get(SCHEMA_TRANSLATE_MAP_KEY) or {}
-    if translate_map.get(_SCHEMA_PROVENANCE_SCHEMA) == _SCHEMA_PROVENANCE_SCHEMA:
-        return connection.execution_options(**{SCHEMA_TRANSLATE_MAP_KEY: None})
+        SchemaRegistry.table().create(bind=connection)
     return connection
 
 

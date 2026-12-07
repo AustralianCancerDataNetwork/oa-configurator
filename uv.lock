@@ -759,6 +759,7 @@ dev = [
 ]
 duckdb = [
     { name = "duckdb-sqlalchemy" },
+    { name = "sqlalchemy" },
 ]
 postgres = [
     { name = "psycopg", extra = ["binary"] },
@@ -782,6 +783,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13,<15" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.1" },
     { name = "sqlalchemy", specifier = ">=2.0,<3" },
+    { name = "sqlalchemy", marker = "extra == 'duckdb'", specifier = "<2.0.59" },
     { name = "tomli-w", specifier = ">=1,<2" },
     { name = "ty", marker = "extra == 'dev'", specifier = "==0.0.90" },
     { name = "typer", specifier = ">=0.13,<1" },

@@ -21,6 +21,7 @@ import rich
 import sqlalchemy as sa
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from sqlalchemy.exc import SQLAlchemyError
 from typer.core import TyperGroup
@@ -28,6 +29,7 @@ from typer.core import TyperGroup
 from .cli_support import (
     _build_entry_params,
     _list_tools,
+    _refuse_duplicate_tool,
     _remove_tool,
     _save_stack_config_or_exit,
 )
@@ -54,6 +56,7 @@ from .package_base import (
     package_entry_points,
     prune_unknown_keys,
 )
+from .references import discover_package_configs
 from .resolver import Resolver
 from .stack_config import StackConfig
 
@@ -178,6 +181,7 @@ def _build_package_command(ep_name: str, cls: type[PackageConfigBase]) -> Any:
                 f"--set targets {sorted(clash)}, also given as a flag. Use one or the other."
             )
         set_dict.update(parsed)
+        _refuse_duplicate_tool(cls.tool_name, "Could not configure.")
         cls.run_configure(set_dict, interactive=not set_dict)
 
     # Typer reads this callback's parameters from __signature__, built per package at runtime.
@@ -266,17 +270,6 @@ def show() -> None:
     rich.print_json(config.masked_json(exclude_none=True, indent=2))
 
 
-def _installed_package_configs() -> list[type[PackageConfigBase]]:
-    """Load every registered package class, warning about ones that fail to load."""
-    classes: list[type[PackageConfigBase]] = []
-    for ep in sorted(package_entry_points(), key=lambda e: e.name):
-        try:
-            classes.append(ep.load())
-        except (ImportError, AttributeError) as exc:
-            err_console.print(f"[yellow]Skipping package {ep.name!r}:[/yellow] {exc}")
-    return classes
-
-
 @app.command()
 def prune(
     apply: Annotated[
@@ -291,7 +284,13 @@ def prune(
         err_console.print(f"[red]Config file not found:[/red] {active_config_path()}")
         raise typer.Exit(1)
 
-    report = prune_unknown_keys(config, _installed_package_configs())
+    package_configs, problems = discover_package_configs()
+    for problem in problems:
+        err_console.print(
+            f"[yellow]Skipping {escape(problem.name)}:[/yellow] "
+            f"{problem.kind.value} ({escape(problem.detail)})"
+        )
+    report = prune_unknown_keys(config, package_configs.values())
     if not report.removed:
         console.print("Nothing to prune.")
         return

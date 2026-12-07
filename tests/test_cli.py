@@ -1554,7 +1554,9 @@ class TestConfigureKeepsUnknownKeys:
 class TestPrune:
     @pytest.fixture
     def seeded(self, isolated_config, monkeypatch):
-        monkeypatch.setattr(cli, "_installed_package_configs", lambda: [DemoConfig])
+        monkeypatch.setattr(
+            cli, "discover_package_configs", lambda: ({"demo_tool": DemoConfig}, ())
+        )
         _seed(
             isolated_config,
             StackConfig.for_session(
@@ -1600,11 +1602,62 @@ class TestPrune:
         assert load_stack_config(seeded).tools["demo_tool"]["newer"] == "y"
 
     def test_nothing_to_prune(self, isolated_config, monkeypatch):
-        monkeypatch.setattr(cli, "_installed_package_configs", lambda: [DemoConfig])
+        monkeypatch.setattr(
+            cli, "discover_package_configs", lambda: ({"demo_tool": DemoConfig}, ())
+        )
         _seed(isolated_config, StackConfig.for_session(tools={"demo_tool": {"backend": "b"}}))
         result = runner.invoke(cli.app, ["prune", "--apply"])
         assert result.exit_code == 0
         assert "Nothing to prune" in result.output
+
+
+class TestDuplicateToolName:
+    """Two packages registering one tool name make that section ambiguous."""
+
+    @pytest.fixture
+    def duplicated(self, isolated_config, monkeypatch):
+        from oa_configurator import cli_support
+        from oa_configurator.references import DiscoveryProblem, DiscoveryProblemKind
+
+        problem = DiscoveryProblem(
+            DiscoveryProblemKind.DUPLICATE_NAME,
+            "demo_tool",
+            "pkg_a.config.DemoConfig, pkg_b.config.DemoConfig",
+        )
+        for module in (cli, cli_support):
+            monkeypatch.setattr(module, "discover_package_configs", lambda: ({}, (problem,)))
+        _seed(
+            isolated_config,
+            StackConfig.for_session(tools={"demo_tool": {"backend": "b", "legacy": "x"}}),
+        )
+        return isolated_config
+
+    def test_prune_leaves_the_ambiguous_section_untouched(self, duplicated):
+        before = duplicated.read_bytes()
+
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+
+        assert result.exit_code == 0, result.output
+        assert "duplicate_name" in result.output
+        assert "Nothing to prune" in result.output
+        assert duplicated.read_bytes() == before
+
+    def test_configure_names_both_packages_and_changes_nothing(self, duplicated, monkeypatch):
+        class FakeEP:
+            name = "demo_tool"
+
+            def load(self):
+                return DemoConfig
+
+        monkeypatch.setattr(cli, "package_entry_points", lambda: [FakeEP()])
+        before = duplicated.read_bytes()
+
+        result = runner.invoke(cli.app, ["configure", "demo_tool", "--backend", "custom"])
+
+        assert result.exit_code == 1
+        assert "pkg_a.config.DemoConfig" in result.output
+        assert "pkg_b.config.DemoConfig" in result.output
+        assert duplicated.read_bytes() == before
 
 
 class TestStaleDraft:

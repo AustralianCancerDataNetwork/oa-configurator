@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from .issues import ConfigIssue, ConfigIssuesError, ConfigurationError, IssueCode, issue_context
 from .references import (
+    DiscoveryProblemKind,
     Sectioned,
     _require_new_name,
     clone_entry,
@@ -323,6 +324,18 @@ def _fail(title: str, detail: str) -> NoReturn:
 
     Console(stderr=True).print(f"[red bold]{title}[/red bold] {escape(detail)}")
     raise typer.Exit(1)
+
+
+def _refuse_duplicate_tool(tool_name: str, title: str) -> None:
+    """Exit with an error naming the classes if two packages register *tool_name*."""
+    _, problems = discover_package_configs()
+    for problem in problems:
+        if problem.kind is DiscoveryProblemKind.DUPLICATE_NAME and problem.name == tool_name:
+            _fail(
+                title,
+                f"Tool name {tool_name!r} is registered by more than one package "
+                f"({problem.detail}). Uninstall one of them.",
+            )
 
 
 def _load_existing_or_exit() -> tuple[StackConfig, str]:

@@ -8,6 +8,8 @@ import pytest
 import typer
 
 from oa_configurator import (
+    ConfigurationError,
+    ConnectionConfig,
     PackageConfigBase,
     PackagePlan,
     StackConfig,
@@ -110,6 +112,31 @@ class TestPrune:
     def test_clean_stack_reports_nothing(self):
         report = prune_unknown_keys(_stack(port=1), [ValuesConfig])
         assert report.removed == {}
+
+
+@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
+class TestInvalidStackIsReportedWithoutValues:
+    @pytest.fixture
+    def broken(self) -> StackConfig:
+        config = _stack(legacy="x")
+        config.connections["bad"] = ConnectionConfig.model_construct(
+            dialect="postgresql+psycopg", host="h", port=_SECRET, database_name="d"
+        )
+        return config
+
+    def test_plan_raises_a_configuration_error(self, broken):
+        with pytest.raises(ConfigurationError) as exc_info:
+            plan_configure(ValuesConfig, broken, {})
+
+        assert "connections.bad.port" in str(exc_info.value)
+        assert _SECRET not in str(exc_info.value)
+
+    def test_prune_raises_a_configuration_error(self, broken):
+        with pytest.raises(ConfigurationError) as exc_info:
+            prune_unknown_keys(broken, [ValuesConfig])
+
+        assert "connections.bad.port" in str(exc_info.value)
+        assert _SECRET not in str(exc_info.value)
 
 
 class TestPrompts:

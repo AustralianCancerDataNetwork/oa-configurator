@@ -92,6 +92,7 @@ from .references import (
     references_to,
     remove_tool_section,
     rename_entry,
+    set_entry,
     unresolved_refs,
 )
 from .resolver import ResolvedToolConfig, Resolver
@@ -187,6 +188,7 @@ __all__ = [
     "safe_endpoint",
     "save_stack_config",
     "schema_if_supported",
+    "set_entry",
     "stack_config_revision",
     "statement_schema_tags",
     "supports_schemas",

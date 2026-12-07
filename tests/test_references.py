@@ -27,6 +27,7 @@ from oa_configurator import (
     references_to,
     remove_tool_section,
     rename_entry,
+    set_entry,
 )
 from oa_configurator.references import (
     Referenceable,
@@ -684,6 +685,61 @@ class TestCloneEntry:
     def test_refusals(self, section, source, new, message):
         with pytest.raises(ConfigurationError, match=message):
             clone_entry(_pg_stack(), section, source, new)
+
+
+class TestSetEntry:
+    def test_new_entry_is_appended_and_input_kept(self):
+        cfg = _pg_stack()
+
+        planned = set_entry(cfg, "providers", "p2", ProviderConfig(provider="ollama"))
+
+        assert list(planned.providers) == ["p", "p2"]
+        assert list(cfg.providers) == ["p"]
+
+    def test_existing_entry_is_replaced_and_input_kept(self):
+        cfg = _pg_stack()
+
+        planned = set_entry(cfg, "providers", "p", ProviderConfig(provider="ollama", api_key="new"))
+
+        assert list(planned.providers) == ["p"]
+        assert planned.providers["p"].api_key == "new"
+        assert cfg.providers["p"].api_key == _CANARY
+
+    def test_keeps_the_loaded_path(self, tmp_path):
+        cfg = _pg_stack()
+        cfg.bind_loaded_path(tmp_path / "config.toml")
+
+        planned = set_entry(cfg, "providers", "p2", ProviderConfig(provider="ollama"))
+
+        assert planned.loaded_path == cfg.loaded_path
+
+    def test_entry_pointing_at_a_missing_target_is_refused(self):
+        with pytest.raises(ConfigurationError, match="unknown provider"):
+            set_entry(_pg_stack(), "models", "m2", ModelConfig(provider="ghost", model="x"))
+
+    @pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
+    def test_invalid_entry_is_refused_without_the_value(self):
+        broken = ConnectionConfig.model_construct(
+            dialect="postgresql+psycopg", host="h", port=_CANARY, database_name="d"
+        )
+
+        with pytest.raises(ConfigurationError) as exc_info:
+            set_entry(_pg_stack(), "connections", "broken", broken)
+
+        assert "port" in str(exc_info.value)
+        assert _CANARY not in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        ("section", "name", "message"),
+        [
+            ("tools", "p2", "Cannot set an entry in"),
+            ("providers", "", "not a valid provider name"),
+            ("providers", " p2", "not a valid provider name"),
+        ],
+    )
+    def test_refusals(self, section, name, message):
+        with pytest.raises(ConfigurationError, match=message):
+            set_entry(_pg_stack(), section, name, ProviderConfig(provider="ollama"))
 
 
 class TestDeleteEntry:

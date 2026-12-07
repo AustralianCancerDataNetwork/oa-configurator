@@ -472,6 +472,7 @@ class PackageConfigBase(SecretSafeBaseModel):
         unknown = cls.unknown_keys(config)
         try:
             cls.commit_section(config, extra)
+            planned = config.validated()
         except ConfigurationError as exc:
             import typer
             from rich.markup import escape
@@ -481,7 +482,7 @@ class PackageConfigBase(SecretSafeBaseModel):
             )
             raise typer.Exit(1) from exc
 
-        _save_stack_config_or_exit(config, expected_revision=revision)
+        _save_stack_config_or_exit(planned, expected_revision=revision)
         console.print(
             f"\n[green]✓[/green] Saved \\[tools.{tool_name}] to [dim]{active_config_path()}[/dim]"
         )
@@ -538,8 +539,6 @@ def plan_package_config(
     ConfigurationError
         If the assembled candidate fails package or reference validation.
     """
-    from .stack_config import StackConfig
-
     candidate = config.model_copy(deep=True)
     unknown = package_config.unknown_keys(candidate)
     values = package_config.resolve_fields(candidate, set_dict=dict(set_dict), interactive=False)
@@ -547,9 +546,7 @@ def plan_package_config(
 
     # Reconstruct the full root after nested resolution so all core section
     # references are checked too, without carrying any accidental shared state.
-    planned = StackConfig.model_validate(candidate.model_dump(mode="python"))
-    if config.loaded_path is not None:
-        planned.bind_loaded_path(config.loaded_path)
+    planned = candidate.validated()
     defaulted = tuple(
         name for name in package_config.model_fields if name not in validated.model_fields_set
     )
@@ -592,8 +589,6 @@ def prune_unknown_keys(
     unchanged and nothing is written to disk. A key unknown to this version
     may belong to a newer one that shares the file.
     """
-    from .stack_config import StackConfig
-
     pruned = config.model_copy(deep=True)
     removed: dict[str, tuple[str, ...]] = {}
     for package_config in package_configs:
@@ -605,7 +600,4 @@ def prune_unknown_keys(
             key: value for key, value in section.items() if key not in unknown
         }
         removed[package_config.tool_name] = unknown
-    result = StackConfig.model_validate(pruned.model_dump(mode="python"))
-    if config.loaded_path is not None:
-        result.bind_loaded_path(config.loaded_path)
-    return PruneReport(result, removed)
+    return PruneReport(pruned.validated(), removed)

@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from .issues import ConfigIssue, ConfigIssuesError, ConfigurationError, IssueCode, issue_context
 from .references import (
+    DiscoveryProblemKind,
     Sectioned,
     _require_new_name,
     clone_entry,
@@ -53,12 +54,13 @@ def _save_stack_config_or_exit(
     config: StackConfig,
     *,
     save: Callable[..., object] | None = None,
-    expected_revision: str | None = None,
+    expected_revision: str | None,
 ) -> None:
     """Save for a CLI flow, rendering filesystem failures without a traceback.
 
-    With *expected_revision*, the save is refused if the file changed since
-    that revision was read.
+    A save with an *expected_revision* is refused if the file changed since
+    that revision was read. Pass None only when no earlier read is being
+    edited, as when creating a new file.
     """
     import typer
     from rich.console import Console
@@ -322,6 +324,18 @@ def _fail(title: str, detail: str) -> NoReturn:
 
     Console(stderr=True).print(f"[red bold]{title}[/red bold] {escape(detail)}")
     raise typer.Exit(1)
+
+
+def _refuse_duplicate_tool(tool_name: str, title: str) -> None:
+    """Exit with an error naming the classes if two packages register *tool_name*."""
+    _, problems = discover_package_configs()
+    for problem in problems:
+        if problem.kind is DiscoveryProblemKind.DUPLICATE_NAME and problem.name == tool_name:
+            _fail(
+                title,
+                f"Tool name {tool_name!r} is registered by more than one package "
+                f"({problem.detail}). Uninstall one of them.",
+            )
 
 
 def _load_existing_or_exit() -> tuple[StackConfig, str]:

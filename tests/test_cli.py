@@ -1032,18 +1032,18 @@ class TestRunConfigurePackage:
         )
         DemoConfig.run_configure({"cdm_db": "cdm_db", "backend": "first_value"}, interactive=False)
 
-        seen_defaults: dict[str, str] = {}
+        seen_labels: list[str] = []
 
         def prompt(text, default="", **kwargs):
-            seen_defaults[text] = default
-            return "second_value" if text == "backend" else default
+            seen_labels.append(text)
+            return "second_value" if text.startswith("backend") else default
 
         monkeypatch.setattr(cli.typer, "prompt", prompt)
         monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: False)
 
         DemoConfig.run_configure({}, interactive=True)
 
-        assert seen_defaults["backend"] == "first_value"
+        assert any(label.endswith("[Enter = first_value]") for label in seen_labels)
         config = load_stack_config(isolated_config)
         assert config.tools["demo_tool"]["backend"] == "second_value"
 
@@ -1528,6 +1528,136 @@ class TestExitOnConfigIssues:
     def test_unrelated_exceptions_pass_through(self):
         with pytest.raises(ValueError, match="boom"), _exit_on_config_issues():
             raise ValueError("boom")
+
+
+class TestConfigureKeepsUnknownKeys:
+    def test_configure_keeps_unrecognised_keys_and_names_them(self, isolated_config, capsys):
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                connections={
+                    "db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                },
+                databases={"cdm_db": CDMDatabaseConfig(connection="db")},
+                tools={"demo_tool": {"legacy": "x", "api_secret": _CANARY}},
+            ),
+        )
+        DemoConfig.run_configure({"cdm_db": "cdm_db", "backend": "b"}, interactive=False)
+        output = capsys.readouterr().out
+        section = load_stack_config(isolated_config).tools["demo_tool"]
+        assert section["legacy"] == "x"
+        assert section["api_secret"] == _CANARY
+        assert "legacy" in output
+        assert _CANARY not in output
+
+
+class TestPrune:
+    @pytest.fixture
+    def seeded(self, isolated_config, monkeypatch):
+        monkeypatch.setattr(
+            cli, "discover_package_configs", lambda: ({"demo_tool": DemoConfig}, ())
+        )
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                tools={"demo_tool": {"backend": "b", "legacy": "x", "api_secret": _CANARY}}
+            ),
+        )
+        return isolated_config
+
+    def test_lists_without_changing_the_file(self, seeded):
+        before = seeded.read_bytes()
+        result = runner.invoke(cli.app, ["prune"])
+        assert result.exit_code == 0, result.output
+        assert "legacy" in result.output
+        assert "api_secret" in result.output
+        assert _CANARY not in result.output
+        assert seeded.read_bytes() == before
+
+    def test_apply_removes_the_keys(self, seeded):
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+        assert result.exit_code == 0, result.output
+        assert load_stack_config(seeded).tools["demo_tool"] == {"backend": "b"}
+
+    def test_apply_refuses_to_overwrite_a_concurrent_change(self, seeded, monkeypatch):
+        prune_report = cli.prune_unknown_keys
+
+        def prune_then_other_writer(*args, **kwargs):
+            report = prune_report(*args, **kwargs)
+            _seed(
+                seeded,
+                StackConfig.for_session(
+                    tools={"demo_tool": {"backend": "b", "legacy": "x", "newer": "y"}}
+                ),
+            )
+            return report
+
+        monkeypatch.setattr(cli, "prune_unknown_keys", prune_then_other_writer)
+
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+
+        assert result.exit_code == 1
+        assert "Could not save configuration" in result.output
+        assert "changed after it was read" in result.output
+        assert load_stack_config(seeded).tools["demo_tool"]["newer"] == "y"
+
+    def test_nothing_to_prune(self, isolated_config, monkeypatch):
+        monkeypatch.setattr(
+            cli, "discover_package_configs", lambda: ({"demo_tool": DemoConfig}, ())
+        )
+        _seed(isolated_config, StackConfig.for_session(tools={"demo_tool": {"backend": "b"}}))
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+        assert result.exit_code == 0
+        assert "Nothing to prune" in result.output
+
+
+class TestDuplicateToolName:
+    """Two packages registering one tool name make that section ambiguous."""
+
+    @pytest.fixture
+    def duplicated(self, isolated_config, monkeypatch):
+        from oa_configurator import cli_support
+        from oa_configurator.references import DiscoveryProblem, DiscoveryProblemKind
+
+        problem = DiscoveryProblem(
+            DiscoveryProblemKind.DUPLICATE_NAME,
+            "demo_tool",
+            "pkg_a.config.DemoConfig, pkg_b.config.DemoConfig",
+        )
+        for module in (cli, cli_support):
+            monkeypatch.setattr(module, "discover_package_configs", lambda: ({}, (problem,)))
+        _seed(
+            isolated_config,
+            StackConfig.for_session(tools={"demo_tool": {"backend": "b", "legacy": "x"}}),
+        )
+        return isolated_config
+
+    def test_prune_leaves_the_ambiguous_section_untouched(self, duplicated):
+        before = duplicated.read_bytes()
+
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+
+        assert result.exit_code == 0, result.output
+        assert "duplicate_name" in result.output
+        assert "Nothing to prune" in result.output
+        assert duplicated.read_bytes() == before
+
+    def test_configure_names_both_packages_and_changes_nothing(self, duplicated, monkeypatch):
+        class FakeEP:
+            name = "demo_tool"
+
+            def load(self):
+                return DemoConfig
+
+        monkeypatch.setattr(cli, "package_entry_points", lambda: [FakeEP()])
+        before = duplicated.read_bytes()
+
+        result = runner.invoke(cli.app, ["configure", "demo_tool", "--backend", "custom"])
+
+        assert result.exit_code == 1
+        assert "pkg_a.config.DemoConfig" in result.output
+        assert "pkg_b.config.DemoConfig" in result.output
+        assert duplicated.read_bytes() == before
 
 
 class TestStaleDraft:

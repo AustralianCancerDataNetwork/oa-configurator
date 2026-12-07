@@ -46,6 +46,12 @@ Application code can import both helpers from the public package surface: `from 
 
 ::: oa_configurator.references.rename_entry
 
+## Adding or replacing an entry
+
+`set_entry()` returns a validated copy of the stack with an entry added, or replaced if the name exists. The whole stack is validated, so an entry that points at a missing target is refused. It does no file I/O, leaves its input unchanged and never includes rejected values in its error. `omop-config <section> add` gathers the entry and saves the result of `set_entry()`.
+
+::: oa_configurator.references.set_entry
+
 ## Cloning and deleting entries
 
 `clone_entry()` returns a validated copy of the stack with one entry copied under a new name. Nothing is repointed: the source keeps its references and the copy points at the same targets until you override them. Many entries cannot sit next to an unchanged copy (two CDM databases on one connection, two identical connections), so `overrides` names the fields to change, keyed by the entry's own field names. A test database on its own connection is two calls: clone the connection with a new `database_name` and `test_only`, then clone the database with `connection` set to it.

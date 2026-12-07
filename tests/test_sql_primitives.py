@@ -42,13 +42,11 @@ from oa_configurator import (
     supports_schemas,
 )
 from oa_configurator.domains.resources.schema_registry import (
-    SchemaRegistry,
     SchemaRegistryOutdatedError,
     _guard_schema_provenance,
     _record_schema_provenance,
     _register_schema_claim,
     _reject_reservation_conflict,
-    _with_provenance_translate_map,
 )
 from oa_configurator.domains.resources.sql import (
     DUCKDB_PARTIAL_INDEX_POLICY_APPLICATION_ENFORCED,

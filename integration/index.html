@@ -1782,7 +1782,7 @@
 
 
 <span class="k">class</span><span class="w"> </span><span class="nc">MyPackageConfig</span><span class="p">(</span><span class="n">PackageConfigBase</span><span class="p">):</span>
-    <span class="n">tool_name</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;my_package&quot;</span>   <span class="c1"># maps to [tools.my_package] in TOML</span>
+    <span class="n">tool_name</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;my_package&quot;</span>  <span class="c1"># maps to [tools.my_package] in TOML</span>
 
     <span class="c1"># A field naming an entry in [databases.*] of kind &quot;cdm&quot;. `omop-config</span>
     <span class="c1"># configure` offers to reuse an existing one or create it on the spot.</span>
@@ -1802,7 +1802,7 @@
 
 <span class="n">candidate</span> <span class="o">=</span> <span class="n">plan_configure</span><span class="p">(</span><span class="n">MyPackageConfig</span><span class="p">,</span> <span class="n">current_config</span><span class="p">,</span> <span class="n">proposed_values</span><span class="p">)</span>
 </code></pre></div>
-<p>The result is a new complete stack; <code>current_config</code> is unchanged. Submitted nested dictionaries can create or update the entries behind <code>RefTo</code> fields, while omitted fields continue to use their stored values. Use <code>PackageConfigInvalidError.errors()</code> to place schema messages beside the relevant inputs, and present <code>ConfigurationError</code> as a reference problem. Once the user has reviewed the result, persist it with a separate <code>save_stack_config(candidate)</code> call. The library functions raise exceptions without printing CLI text or raising <code>typer.Exit</code>.</p>
+<p>The result is a new complete stack; <code>current_config</code> is unchanged. Submitted nested dictionaries can create or update the entries behind <code>RefTo</code> fields, while omitted fields continue to use their stored values. Resolution and schema failures raise <code>ConfigIssuesError</code> (<code>PackageConfigInvalidError</code> is one), whose <code>issues</code> are <code>ConfigIssue</code> values with a stable <code>IssueCode</code>, an optional dotted <code>field_path</code> to place beside the relevant input (<code>None</code> for an entry-level failure such as a cross-field validator), and package or entry context. Present any other <code>ConfigurationError</code> as a reference problem. Once the user has reviewed the result, persist it with a separate <code>save_stack_config(candidate)</code> call. The library functions raise exceptions without printing CLI text or raising <code>typer.Exit</code>.</p>
 <hr />
 <h3 id="3-register-the-entry-point">3. Register the entry point<a class="headerlink" href="#3-register-the-entry-point" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">[project.entry-points.</span><span class="s2">&quot;omop.config&quot;</span><span class="k">]</span>
@@ -1863,9 +1863,12 @@
 <span class="n">tables</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">Base</span><span class="o">.</span><span class="n">metadata</span><span class="o">.</span><span class="n">tables</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
 <span class="k">with</span> <span class="n">primary</span><span class="o">.</span><span class="n">begin</span><span class="p">()</span> <span class="k">as</span> <span class="n">connection</span><span class="p">:</span>
     <span class="n">physical_schemas</span> <span class="o">=</span> <span class="p">{</span>
-        <span class="n">tag</span><span class="p">:</span> <span class="n">physical_schema_of</span><span class="p">(</span><span class="n">connection</span><span class="p">,</span> <span class="n">schema_tag</span><span class="o">=</span><span class="n">tag</span><span class="p">)</span> <span class="k">for</span> <span class="n">tag</span> <span class="ow">in</span> <span class="n">claimed_schema_tags</span><span class="p">(</span><span class="n">connection</span><span class="p">)</span>
+        <span class="n">tag</span><span class="p">:</span> <span class="n">physical_schema_of</span><span class="p">(</span><span class="n">connection</span><span class="p">,</span> <span class="n">schema_tag</span><span class="o">=</span><span class="n">tag</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">tag</span> <span class="ow">in</span> <span class="n">claimed_schema_tags</span><span class="p">(</span><span class="n">connection</span><span class="p">)</span>
     <span class="p">}</span>
-    <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">unenforced_foreign_keys</span><span class="p">(</span><span class="n">tables</span><span class="p">,</span> <span class="n">resolved</span><span class="o">=</span><span class="n">resolved</span><span class="p">,</span> <span class="n">physical_schemas</span><span class="o">=</span><span class="n">physical_schemas</span><span class="p">):</span>
+    <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">unenforced_foreign_keys</span><span class="p">(</span>
+        <span class="n">tables</span><span class="p">,</span> <span class="n">resolved</span><span class="o">=</span><span class="n">resolved</span><span class="p">,</span> <span class="n">physical_schemas</span><span class="o">=</span><span class="n">physical_schemas</span>
+    <span class="p">):</span>
         <span class="nb">print</span><span class="p">(</span><span class="n">item</span><span class="o">.</span><span class="n">constraint</span><span class="o">.</span><span class="n">table</span><span class="o">.</span><span class="n">fullname</span><span class="p">,</span> <span class="n">item</span><span class="o">.</span><span class="n">reason</span><span class="p">)</span>
 
     <span class="n">ddl_tables</span> <span class="o">=</span> <span class="n">without_cross_engine_foreign_keys</span><span class="p">(</span>
@@ -1897,6 +1900,7 @@
 <h3 id="unit-tests-stackconfigfor_session">Unit tests: <code>StackConfig.for_session()</code><a class="headerlink" href="#unit-tests-stackconfigfor_session" title="Permanent link">&para;</a></h3>
 <p>Unit and mock-based tests must never touch <code>~/.config/omop/config.toml</code>. Use <code>StackConfig.for_session()</code> with <code>monkeypatch</code> to inject a fully in-memory config:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">oa_configurator</span><span class="w"> </span><span class="kn">import</span> <span class="n">StackConfig</span><span class="p">,</span> <span class="n">Resolver</span>
+
 
 <span class="k">def</span><span class="w"> </span><span class="nf">test_something</span><span class="p">(</span><span class="n">monkeypatch</span><span class="p">):</span>
     <span class="n">cfg</span> <span class="o">=</span> <span class="n">StackConfig</span><span class="o">.</span><span class="n">for_session</span><span class="p">(</span>
@@ -1932,7 +1936,9 @@ need to provide a real configuration for the test case.</p>
 <div class="highlight"><pre><span></span><code><span class="nd">@pytest</span><span class="o">.</span><span class="n">fixture</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">empty_engine</span><span class="p">():</span>
     <span class="k">with</span> <span class="n">isolated_test_database</span><span class="p">(</span>
-        <span class="n">MyPackageConfig</span><span class="p">,</span> <span class="s2">&quot;test_cdm_db_sqlite&quot;</span><span class="p">,</span> <span class="n">dialect</span><span class="o">=</span><span class="s2">&quot;sqlite&quot;</span><span class="p">,</span>
+        <span class="n">MyPackageConfig</span><span class="p">,</span>
+        <span class="s2">&quot;test_cdm_db_sqlite&quot;</span><span class="p">,</span>
+        <span class="n">dialect</span><span class="o">=</span><span class="s2">&quot;sqlite&quot;</span><span class="p">,</span>
     <span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>
         <span class="k">yield</span> <span class="n">db</span><span class="o">.</span><span class="n">connection</span><span class="o">.</span><span class="n">engine</span>
 </code></pre></div>
@@ -2026,7 +2032,9 @@ omop-config<span class="w"> </span>configure<span class="w"> </span>omop_alchemy
 <span class="n">config</span> <span class="o">=</span> <span class="n">OmopAlchemyConfig</span><span class="o">.</span><span class="n">get_config</span><span class="p">()</span>
 <span class="n">resolver</span> <span class="o">=</span> <span class="n">Resolver</span><span class="o">.</span><span class="n">from_active_config</span><span class="p">()</span>
 <span class="n">prod_primary</span><span class="p">,</span> <span class="n">prod_vocab</span> <span class="o">=</span> <span class="n">resolver</span><span class="o">.</span><span class="n">resolve_database</span><span class="p">(</span><span class="s2">&quot;cdm_db_prod&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">create_engines</span><span class="p">()</span>
-<span class="n">dev_primary</span><span class="p">,</span> <span class="n">dev_vocab</span> <span class="o">=</span> <span class="n">resolver</span><span class="o">.</span><span class="n">resolve_database</span><span class="p">(</span><span class="n">config</span><span class="o">.</span><span class="n">cdm_db</span><span class="p">)</span><span class="o">.</span><span class="n">create_engines</span><span class="p">()</span>  <span class="c1"># whatever cdm_db currently resolves to</span>
+<span class="n">dev_primary</span><span class="p">,</span> <span class="n">dev_vocab</span> <span class="o">=</span> <span class="n">resolver</span><span class="o">.</span><span class="n">resolve_database</span><span class="p">(</span>
+    <span class="n">config</span><span class="o">.</span><span class="n">cdm_db</span>
+<span class="p">)</span><span class="o">.</span><span class="n">create_engines</span><span class="p">()</span>  <span class="c1"># whatever cdm_db currently resolves to</span>
 </code></pre></div>
 <p>For switching between whole environments (dev vs. prod) rather than picking one database among several, use distinctly-named connections and databases per environment, and point each deployment's <code>omop-config configure</code> flags at the right ones. There is no profile/overlay mechanism; naming is the only axis.</p>
 <h3 id="cross-package-database-references">Cross-package database references<a class="headerlink" href="#cross-package-database-references" title="Permanent link">&para;</a></h3>

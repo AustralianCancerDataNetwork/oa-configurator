@@ -751,10 +751,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#concurrency-boundary" class="md-nav__link">
+  <a href="#detecting-stale-drafts" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Concurrency boundary
+        Detecting stale drafts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#concurrent-writers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Concurrent writers
       
     </span>
   </a>
@@ -1039,10 +1050,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#concurrency-boundary" class="md-nav__link">
+  <a href="#detecting-stale-drafts" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Concurrency boundary
+        Detecting stale drafts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#concurrent-writers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Concurrent writers
       
     </span>
   </a>
@@ -1140,10 +1162,173 @@ swap, the file is reloaded and compared with the validated candidate. A
 failed durability sync or reload verification restores the previous file;
 a failed first save removes the new destination. The backup and destination
 are separate atomic replacements, not one multi-file transaction.</p>
-<p>This function does not lock out concurrent writers. Callers that need
-compare-and-swap semantics must provide external coordination.</p>
-<p>TODO: adopt <code>tomlkit</code> for round-trip serialisation that preserves comments
-and original ordering.</p>
+<p>Writers using this function take an exclusive lock on <code>&lt;path&gt;.lock</code> for
+the destination reread, revision check, backup refresh, replacement and
+verification, so two of them never interleave. The lock is released when
+the save ends and is never held while a caller edits a draft. The lock
+file stays beside the config, empty and <code>0600</code>. Editors that do not use
+this function are not excluded.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>config</code>
+            </td>
+            <td>
+                  <code><span title="oa_configurator.stack_config.StackConfig">StackConfig</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The configuration to write.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>path</code>
+            </td>
+            <td>
+                  <code><span title="pathlib.Path">Path</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Destination. Omitted uses the active config path.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>expected_revision</code>
+            </td>
+            <td>
+                  <code><span title="str">str</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Revision of the file the caller read, from
+:func:<code>~oa_configurator.loader.load_stack_config_with_revision</code> or
+:func:<code>~oa_configurator.loader.stack_config_revision</code>. When given, the
+save happens only if the destination still has that revision. Omitted
+replaces the destination unconditionally.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>lock_timeout</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Seconds to wait for another writer's lock before giving up.</p>
+              </div>
+            </td>
+            <td>
+                  <code>10.0</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="pathlib.Path">Path</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The destination written.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="oa_configurator.io.StaleConfigRevisionError">StaleConfigRevisionError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If <em>expected_revision</em> no longer matches the destination. Nothing is
+written.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="oa_configurator.io.ConfigSaveError">ConfigSaveError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If the lock could not be acquired within <em>lock_timeout</em>, or the
+replacement or its recovery failed.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code>TODO: adopt ``tomlkit`` for round-trip serialisation that preserves comments</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code>and original ordering.</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -1212,8 +1397,249 @@ and original ordering.</p>
 </table>
 <p>Temporary files are removed on handled success and failure paths. The destination and backup are replaced separately, so a failure can leave an older backup while the current destination remains untouched; the table above identifies which file is authoritative.</p>
 <p>After a successful update, <code>config.toml.bak</code> remains available as the previous complete configuration. It may contain plaintext credentials, so analysts and applications must protect it just like the active file. See <a href="../../secrets/#backup-copies">Secrets</a> before resetting credentials or saving through a symbolic link.</p>
-<h2 id="concurrency-boundary">Concurrency boundary<a class="headerlink" href="#concurrency-boundary" title="Permanent link">&para;</a></h2>
-<p>Atomic replacement prevents readers from seeing a partly written file, but it does not prevent two editors from overwriting each other's complete changes. If your application can have more than one active editor or worker, allow only one save at a time and reject stale drafts before calling <code>save_stack_config()</code>; successful overlapping saves are otherwise last-writer-wins in this release.</p>
+<h2 id="detecting-stale-drafts">Detecting stale drafts<a class="headerlink" href="#detecting-stale-drafts" title="Permanent link">&para;</a></h2>
+<p>Atomic replacement prevents readers from seeing a partly written file, but it does not stop an editor from overwriting changes saved after it read the file. An editor that holds a draft between reading and saving can pass a revision token to refuse that.</p>
+<ol>
+<li>Read the config and its token together with <code>load_stack_config_with_revision()</code>. Both come from the same bytes, so the token cannot describe a newer file than the config.</li>
+<li>Edit the draft. Nothing is locked while the draft is open.</li>
+<li>Save with <code>save_stack_config(draft, expected_revision=token)</code>. If the file changed since step 1, it raises <code>StaleConfigRevisionError</code> and writes nothing. Reload and retry.</li>
+</ol>
+<p>For a file that is missing or cannot be parsed, <code>stack_config_revision()</code> returns a token directly. A missing file has a stable token, so a save that expects an absent file is refused if the file appears first. Tokens are opaque: compare them for equality only, and do not store them with the config.</p>
+<p><code>omop-config configure</code> and the <code>add</code> commands use this, so they refuse to save over changes made while they were running.</p>
+
+
+<div class="doc doc-object doc-function">
+
+
+
+
+    <div class="doc doc-contents first">
+
+        <p>Load a :class:<code>StackConfig</code> together with the revision of the bytes it was parsed from.</p>
+<p>Reading both from the same bytes guarantees the token describes the file
+the config came from, even if another writer saves in between. Pass the
+token to :func:<code>~oa_configurator.io.save_stack_config</code> as
+<code>expected_revision</code> to refuse saving over changes made since this read.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>path</code>
+            </td>
+            <td>
+                  <code><span title="str">str</span> or <span title="pathlib.Path">Path</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Explicit configuration file to load. Omitted uses
+:func:<code>active_config_path</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+<th>Name</th>          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+<td><code>config</code></td>            <td>
+                  <code><span title="oa_configurator.stack_config.StackConfig">StackConfig</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A deep copy, so a caller can mutate it without disturbing the cache
+or any other holder.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+<td><code>revision</code></td>            <td>
+                  <code><span title="str">str</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Opaque token for the loaded bytes, as returned by
+:func:<code>stack_config_revision</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="FileNotFoundError">FileNotFoundError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If the resolved path does not exist.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="oa_configurator.package_base.ConfigurationError">ConfigurationError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If the file is not valid TOML. Never echoes the file's contents.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="oa_configurator.package_base.StackConfigInvalidError">StackConfigInvalidError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If the file is valid TOML but does not conform to the StackConfig
+schema. Names the offending fields and never echoes rejected values.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+
+
+    <div class="doc doc-contents first">
+
+        <p>Return an opaque token identifying the current state of a config file.</p>
+<p>The token changes whenever the file's bytes change, and has a stable value
+while the file is missing. Pass it to
+:func:<code>~oa_configurator.io.save_stack_config</code> as <code>expected_revision</code> to
+save only if the file is still in the state it was read in. The encoding is
+private; compare tokens only for equality.</p>
+<p>To pair a token with a parsed config, use
+:func:<code>load_stack_config_with_revision</code>, which reads both from the same
+bytes. This function is for a file that is missing or cannot be parsed.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>path</code>
+            </td>
+            <td>
+                  <code><span title="str">str</span> or <span title="pathlib.Path">Path</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>File to fingerprint. Omitted uses :func:<code>active_config_path</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="str">str</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The revision token.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><span title="oa_configurator.io.ConfigSaveError">ConfigSaveError</span></code></p>
+
+
+
+        <p>Raised when a conditional save finds the file changed since it was read.</p>
+
+
+
+
+
+
+
+
+
+    </div>
+
+</div><h2 id="concurrent-writers">Concurrent writers<a class="headerlink" href="#concurrent-writers" title="Permanent link">&para;</a></h2>
+<p><code>save_stack_config()</code> takes an exclusive lock on <code>config.toml.lock</code> while it rereads the destination, checks the revision, refreshes the backup, replaces the file and verifies it. Two saves therefore never interleave, and exactly one of several saves that expect the same revision succeeds. A save waits up to <code>lock_timeout</code> seconds (10 by default) for another writer and then raises <code>ConfigSaveError</code>. The lock is held for the save only, never while a draft is being edited.</p>
+<p><code>config.toml.lock</code> is an empty file with mode <code>0600</code> that stays beside the config. It is safe to delete when no save is running. The operating system releases the lock if a process dies, so a leftover file never blocks a save.</p>
+<p>The guarantee covers writers that use <code>save_stack_config()</code>. A text editor or script that writes <code>config.toml</code> directly is not excluded.</p>
 
 
 

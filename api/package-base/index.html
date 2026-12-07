@@ -1561,7 +1561,6 @@ resolved config (e.g. <code>MyPackageConfig.get_config().cdm_db</code>).</p>
     <span class="o">*</span><span class="p">,</span>
     <span class="n">set_dict</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span>
     <span class="n">interactive</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span>
-    <span class="n">headless</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
 </code></pre></div>
 
@@ -1645,23 +1644,6 @@ config class is loaded).</p>
                 <em>required</em>
             </td>
           </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>headless</code>
-            </td>
-            <td>
-                  <code><span title="bool">bool</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Raise library exceptions without printing CLI-oriented errors.
-Intended for :func:<code>plan_configure</code>; ignored by interactive paths.</p>
-              </div>
-            </td>
-            <td>
-                  <code>False</code>
-            </td>
-          </tr>
       </tbody>
     </table>
 
@@ -1700,21 +1682,12 @@ Intended for :func:<code>plan_configure</code>; ignored by interactive paths.</p
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="oa_configurator.package_base.ConfigurationError">ConfigurationError</span></code>
+                  <code><span title="oa_configurator.issues.ConfigIssuesError">ConfigIssuesError</span></code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>If headless non-interactive resolution fails.</p>
-              </div>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                  <code><span title="typer.Exit">Exit</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>If CLI-oriented non-interactive resolution fails.</p>
+                <p>If resolution fails; <code>issues</code> holds the structured problems.
+Nothing is printed.</p>
               </div>
             </td>
           </tr>
@@ -1817,14 +1790,15 @@ stack config file.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="oa_configurator.package_base._SanitizedValidationErrorMixin">_SanitizedValidationErrorMixin</span></code>, <code><span title="oa_configurator.package_base.ConfigurationError">ConfigurationError</span></code></p>
+              Bases: <code><span title="oa_configurator.package_base._SanitizedValidationErrorMixin">_SanitizedValidationErrorMixin</span></code>, <code><span title="oa_configurator.issues.ConfigIssuesError">ConfigIssuesError</span></code></p>
 
 
 
         <p>A package section failed its concrete pydantic schema.</p>
-<p>:meth:<code>errors</code> exposes sanitized pydantic details so field locations,
-including the empty location used by model-level validators, are preserved
-without retaining rejected input or validator context.</p>
+<p><code>issues</code> holds one <code>INVALID_ENTRY</code> issue per error, with a <code>None</code>
+<code>field_path</code> for model-level validators. :meth:<code>errors</code> exposes the same
+sanitized pydantic details without retaining rejected input or validator
+context.</p>
 
 
 
@@ -1864,7 +1838,7 @@ without retaining rejected input or validator context.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="oa_configurator.package_base._SanitizedValidationErrorMixin">_SanitizedValidationErrorMixin</span></code>, <code><span title="oa_configurator.package_base.ConfigurationError">ConfigurationError</span></code></p>
+              Bases: <code><span title="oa_configurator.package_base._SanitizedValidationErrorMixin">_SanitizedValidationErrorMixin</span></code>, <code><span title="oa_configurator.issues.ConfigurationError">ConfigurationError</span></code></p>
 
 
 
@@ -1939,7 +1913,41 @@ The message names the file and the offending field paths and nothing else.</p>
 <p>The input stack is deep-copied before field resolution, including nested
 <code>RefTo</code> creation or updates. The returned stack contains pydantic-
 normalized package values and preserves the input's <code>loaded_path</code> as
-provenance. The caller's stack remains unchanged on success and failure.</p>
+provenance. The caller's stack remains unchanged on success and failure.
+Nothing is printed.</p>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="oa_configurator.issues.ConfigIssuesError">ConfigIssuesError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If field resolution fails; <code>issues</code> holds the structured problems.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="oa_configurator.issues.ConfigurationError">ConfigurationError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If the assembled candidate fails package or reference validation.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>

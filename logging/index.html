@@ -1216,6 +1216,7 @@
 
 <span class="c1"># From a loaded config file (uses [logging] block)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">oa_configurator</span><span class="w"> </span><span class="kn">import</span> <span class="n">load_stack_config</span>
+
 <span class="n">configure_logging</span><span class="p">(</span><span class="n">load_stack_config</span><span class="p">(),</span> <span class="n">extra_namespaces</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;my_package&quot;</span><span class="p">])</span>
 </code></pre></div>
 <p><code>configure_logging</code> is idempotent: it is safe to call multiple times with the same arguments.</p>

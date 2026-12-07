@@ -2609,7 +2609,7 @@ vocab role may route to a separate connection.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="oa_configurator.domains.resources.schema.DatabaseConfig">DatabaseConfig</span></code></p>
+              Bases: <code><span title="oa_configurator.domains.resources.schema.DatabaseConfig">DatabaseConfig</span>[<span title="typing.Literal">Literal</span>[<span title="oa_configurator.domains.resources.schema.DatabaseKind.GENERIC">GENERIC</span>]]</code></p>
 
 
 
@@ -2677,7 +2677,7 @@ so <code>self.connection</code> is guaranteed to exist in <code>stack.connection
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="oa_configurator.domains.resources.schema.DatabaseConfig">DatabaseConfig</span></code></p>
+              Bases: <code><span title="oa_configurator.domains.resources.schema.DatabaseConfig">DatabaseConfig</span>[<span title="typing.Literal">Literal</span>[<span title="oa_configurator.domains.resources.schema.DatabaseKind.CDM">CDM</span>]]</code></p>
 
 
 
@@ -3079,7 +3079,7 @@ defaults to <code>True</code>. Pass <code>pool_pre_ping=False</code> to opt out.
   <p><code>pool_pre_ping=True</code> checks a pooled connection is still alive
 before handing it out, avoiding stale-connection failures after
 a long-idle period. It adds a small overhead to every checkout,
-so it can be disabled when the database is known to be reliable 
+so it can be disabled when the database is known to be reliable
 and the application is latency-sensitive using <code>**kwargs</code>.</p>
 </details>
 
@@ -3238,14 +3238,14 @@ whether a role is genuinely hosted elsewhere.</p>
 
         <p>Schema translate map for this database.
 Routing:
-    - <code>"primary"</code> → <code>schema_name</code> (or None if the dialect 
+    - <code>"primary"</code> → <code>schema_name</code> (or None if the dialect
         has no real multi-schema concept, e.g. SQLite)</p>
 
 
 <details class="note" open>
   <summary>Notes</summary>
   <p>This is NOT the full schema_translate_map for an engine!
-See :meth:<code>create_engine</code> for the full map, which merges the resolver's own 
+See :meth:<code>create_engine</code> for the full map, which merges the resolver's own
 config-derived claims with any additional claims passed in by the caller.</p>
 </details>
 
@@ -3378,7 +3378,7 @@ the primary connection.</p>
 - physical databases where no dialect can express the constraint
 - physical schemas on a dialect that cannot express a cross-schema key
 at all, even within one physical database (e.g. DuckDB)
-    - two distinct logical tags may still share one physical schema and 
+    - two distinct logical tags may still share one physical schema and
     need no cross-schema key</p>
 <p>Ask this instead of deriving a split flag, so the answer stays correct if a
 deployment later colocates, federates, or re-schemas either tag.</p>
@@ -3586,7 +3586,7 @@ has no vocab/results connection-splitting.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Determines the right connection, engine, or session to use 
+        <p>Determines the right connection, engine, or session to use
 for a given schema_tag in a split-connection database.</p>
 
 
@@ -3868,7 +3868,7 @@ connection's dialect has no real multi-schema concept (e.g. SQLite).</p>
 <details class="note" open>
   <summary>Notes</summary>
   <p>This is NOT the full schema_translate_map for an engine!
-See :meth:<code>create_engine</code> for the full map, which merges the resolver's own 
+See :meth:<code>create_engine</code> for the full map, which merges the resolver's own
 config-derived claims with any additional claims passed in by the caller.</p>
 </details>
 

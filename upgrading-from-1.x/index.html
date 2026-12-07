@@ -441,32 +441,49 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#migration-script" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Migration script
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Migration script">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-it-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it does
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#safety" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Safety
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#manual-upgrade" class="md-nav__link">
     <span class="md-ellipsis">
       
         Manual upgrade
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#omop-emb-embedding-stores" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        omop-emb embedding stores
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#migration-script-coming-in-a-later-release" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Migration script (coming in a later release)
       
     </span>
   </a>
@@ -1061,32 +1078,49 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#migration-script" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Migration script
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Migration script">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-it-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it does
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#safety" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Safety
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#manual-upgrade" class="md-nav__link">
     <span class="md-ellipsis">
       
         Manual upgrade
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#omop-emb-embedding-stores" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        omop-emb embedding stores
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#migration-script-coming-in-a-later-release" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Migration script (coming in a later release)
       
     </span>
   </a>
@@ -1128,6 +1162,29 @@
 <li>The <code>cdm_schema</code> default is now <code>None</code>, which uses the connection's default schema or search path.</li>
 <li>SQLite rejects explicit schemas. Leave both <code>schema_name</code> and <code>cdm_schema</code> unset.</li>
 <li>The schema registry needs a baseline for each existing populated database before it can track schema changes.</li>
+<li>omop-emb registries are now scoped per database entry and live in their own schema. Existing registries raise <code>LegacyRegistryError</code> until they are migrated.</li>
+</ul>
+<h2 id="migration-script">Migration script<a class="headerlink" href="#migration-script" title="Permanent link">&para;</a></h2>
+<p>The script upgrades the config, the schema-registry baselines, and the omop-emb embedding registries without touching your data. It is a dry run by default and prints every change:</p>
+<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>https://raw.githubusercontent.com/AustralianCancerDataNetwork/oa-configurator/main/migrations/to_v2.py
+</code></pre></div>
+<p>Review the output, then make the changes:</p>
+<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>https://raw.githubusercontent.com/AustralianCancerDataNetwork/oa-configurator/main/migrations/to_v2.py<span class="w"> </span>--apply
+</code></pre></div>
+<p>It reads the config from <code>OA_CONFIG_PATH</code>, or <code>~/.config/omop/config.toml</code>. Use <code>--config PATH</code> for another file and <code>--backup-dir DIR</code> to choose where backups go.</p>
+<h3 id="what-it-does">What it does<a class="headerlink" href="#what-it-does" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>Config.</strong> Applies the <code>schema_name</code> changes from the manual steps below and validates the result against the 2.0 config before writing. Comments are kept. <code>--rename OLD=NEW</code> renames a <code>[databases.*]</code> entry (repeatable) and updates vector stores that reference it. <code>[tools.*]</code> sections naming the old entry are reported, not changed.</li>
+<li><strong>Schema-registry baselines.</strong> Records a baseline for every populated database and role, as <code>omop-config acknowledge-schema-migration</code> does. A database whose vocabulary sits on its own connection gets baselines on both. Empty schemas are skipped.</li>
+<li><strong>omop-emb registries.</strong> Moves each legacy <code>model_registry</code> into the 2.0 registry, keeping every <code>storage_identifier</code> and normalising provider names such as <code>OLLAMA</code> to <code>ollama</code>. Embedding tables are not touched. The old table is renamed to <code>model_registry_legacy_v1</code>, never dropped, so it can be rolled back.</li>
+<li><strong>Verify.</strong> Opens every CDM engine and vector-store registry read-only and prints OK or FAIL for each.</li>
+</ol>
+<p>The run stops before changing anything if a legacy registry sits in a schema its vector store does not own, if the same model appears in more than one registry of one database, or if a registry row has no provider.</p>
+<h3 id="safety">Safety<a class="headerlink" href="#safety" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>--apply</code> copies the config and every SQLite file it may change into the backup directory first. For PostgreSQL there is no dump: the renamed <code>model_registry_legacy_v1</code> table is the rollback.</li>
+<li>Running it again changes nothing. An interrupted run resumes where it stopped.</li>
+<li>Only PostgreSQL and SQLite are supported, as in 1.x.</li>
 </ul>
 <h2 id="manual-upgrade">Manual upgrade<a class="headerlink" href="#manual-upgrade" title="Permanent link">&para;</a></h2>
 <ol>
@@ -1140,13 +1197,7 @@
 </ol>
 <div class="highlight"><pre><span></span><code>omop-config<span class="w"> </span>acknowledge-schema-migration<span class="w"> </span>--database<span class="w"> </span>&lt;name&gt;<span class="w"> </span>--reason<span class="w"> </span><span class="s2">&quot;upgrade to 2.0&quot;</span>
 </code></pre></div>
-<h2 id="omop-emb-embedding-stores">omop-emb embedding stores<a class="headerlink" href="#omop-emb-embedding-stores" title="Permanent link">&para;</a></h2>
-<p>Existing embedding stores do not have a manual upgrade path yet. With the new omop-emb release, they raise <code>LegacyRegistryError</code> until the migration script is available. If you need to keep using an existing embedding store, stay on your current omop-emb release and its dependencies until then.</p>
-<h2 id="migration-script-coming-in-a-later-release">Migration script (coming in a later release)<a class="headerlink" href="#migration-script-coming-in-a-later-release" title="Permanent link">&para;</a></h2>
-<p>The script is currently a placeholder and does not change files. When the real script ships, run it with:</p>
-<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>https://raw.githubusercontent.com/AustralianCancerDataNetwork/oa-configurator/main/migrations/to_v2.py
-</code></pre></div>
-<p>Track its availability <a href="https://github.com/AustralianCancerDataNetwork/oa-configurator/issues/40">here</a>.</p>
+<p>omop-emb embedding stores have no manual path. Use the migration script above.</p>
 
 
 

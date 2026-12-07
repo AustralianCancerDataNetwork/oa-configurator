@@ -1262,9 +1262,9 @@
         <p>Scrubs credential-bearing URLs before a handler emits its record.</p>
 <p>A filter rather than a formatter, for two reasons.</p>
 <p><strong>It reaches handlers that do their own rendering.</strong> e.g. <code>RichHandler</code> -
-a formatter attached to it governs only part of the result; 
+a formatter attached to it governs only part of the result;
 Handler filters run in <code>Handler.handle()</code> before <code>emit()</code>, so concole
-and stream paths are covered by one mechanism and neither needs its own code 
+and stream paths are covered by one mechanism and neither needs its own code
 path.</p>
 <p><strong>It survives customisation.</strong> Replacing a handler's formatter is an ordinary
 thing to do and must not silently remove a security guarantee. Redaction is

@@ -1420,6 +1420,7 @@
 <p><code>for_session()</code> is the recommended pattern for package tests. No file I/O, fully isolated:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">oa_configurator</span><span class="w"> </span><span class="kn">import</span> <span class="n">StackConfig</span><span class="p">,</span> <span class="n">Resolver</span>
 
+
 <span class="k">def</span><span class="w"> </span><span class="nf">test_something</span><span class="p">():</span>
     <span class="n">cfg</span> <span class="o">=</span> <span class="n">StackConfig</span><span class="o">.</span><span class="n">for_session</span><span class="p">(</span>
         <span class="n">connections</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;db&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;dialect&quot;</span><span class="p">:</span> <span class="s2">&quot;sqlite&quot;</span><span class="p">,</span> <span class="s2">&quot;database_name&quot;</span><span class="p">:</span> <span class="s2">&quot;:memory:&quot;</span><span class="p">}},</span>
@@ -1443,12 +1444,8 @@
 <span class="n">primary</span><span class="p">,</span> <span class="n">vocab</span> <span class="o">=</span> <span class="p">(</span>
     <span class="n">Resolver</span><span class="p">(</span><span class="n">load_stack_config</span><span class="p">())</span>
     <span class="o">.</span><span class="n">with_overrides</span><span class="p">(</span>
-        <span class="n">connections</span><span class="o">=</span><span class="p">{</span>
-            <span class="s2">&quot;local&quot;</span><span class="p">:</span> <span class="n">ConnectionConfig</span><span class="p">(</span><span class="n">dialect</span><span class="o">=</span><span class="s2">&quot;sqlite&quot;</span><span class="p">,</span> <span class="n">database_name</span><span class="o">=</span><span class="s2">&quot;:memory:&quot;</span><span class="p">)</span>
-        <span class="p">},</span>
-        <span class="n">databases</span><span class="o">=</span><span class="p">{</span>
-            <span class="s2">&quot;cdm&quot;</span><span class="p">:</span> <span class="n">CDMDatabaseConfig</span><span class="p">(</span><span class="n">connection</span><span class="o">=</span><span class="s2">&quot;local&quot;</span><span class="p">)</span>
-        <span class="p">},</span>
+        <span class="n">connections</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;local&quot;</span><span class="p">:</span> <span class="n">ConnectionConfig</span><span class="p">(</span><span class="n">dialect</span><span class="o">=</span><span class="s2">&quot;sqlite&quot;</span><span class="p">,</span> <span class="n">database_name</span><span class="o">=</span><span class="s2">&quot;:memory:&quot;</span><span class="p">)},</span>
+        <span class="n">databases</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;cdm&quot;</span><span class="p">:</span> <span class="n">CDMDatabaseConfig</span><span class="p">(</span><span class="n">connection</span><span class="o">=</span><span class="s2">&quot;local&quot;</span><span class="p">)},</span>
     <span class="p">)</span>
     <span class="o">.</span><span class="n">resolve_database</span><span class="p">(</span><span class="s2">&quot;cdm&quot;</span><span class="p">)</span>
     <span class="o">.</span><span class="n">create_engines</span><span class="p">()</span>

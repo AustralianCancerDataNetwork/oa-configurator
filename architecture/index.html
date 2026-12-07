@@ -1668,7 +1668,7 @@
 </code></pre></div>
 <p><code>ResolvedConnection.safe_url</code> and <code>ResolvedConnection.url</code> are distinct: <code>safe_url</code> has the password replaced with <code>***</code> and is used for all logging and display. The <code>.url</code> value (with plaintext password) is used only for engine creation and never logged by the library.</p>
 <p><code>RedactingFilter</code> (installed by <code>configure_logging()</code>) scrubs both <code>key=value</code> patterns and <code>://user:password@host</code> URL patterns from log output.</p>
-<p><code>save_stack_config()</code> validates and serializes before changing the destination, protects candidate and backup files before writing credentials, and verifies the result after an atomic replacement. See <a href="../api/persistence/">Saving configuration safely</a> for recovery behaviour. Atomic replacement protects file integrity but does not coordinate concurrent writers, which remain last-writer-wins in this release.</p>
+<p><code>save_stack_config()</code> validates and serializes before changing the destination, protects candidate and backup files before writing credentials, and verifies the result after an atomic replacement. See <a href="../api/persistence/">Saving configuration safely</a> for recovery behaviour. Saves are serialized by a lock file, and a save can refuse a draft read before another writer's save by passing the revision it read.</p>
 <p><strong>Future work</strong>: <code>secret_source</code> support (<code>env:VAR</code>, <code>file:path</code>, Vault, cloud secret managers) is planned but not implemented in this version.</p>
 <hr />
 <h2 id="config-path">Config path<a class="headerlink" href="#config-path" title="Permanent link">&para;</a></h2>

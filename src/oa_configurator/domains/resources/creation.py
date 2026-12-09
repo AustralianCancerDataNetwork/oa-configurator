@@ -1,0 +1,248 @@
+"""Create the tables of a schema-tagged metadata on the databases a resolved database spans."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+import sqlalchemy as sa
+
+from .schema import (
+    ResolvedCDMDatabase,
+    ResolvedDatabase,
+    SchemaClaim,
+    referred_schema_tag,
+    without_cross_engine_foreign_keys,
+)
+from .schema_registry import (
+    UnregisteredSchemaTagError,
+    claimed_schema_tags,
+    physical_schema_of,
+)
+from .sql import (
+    Bindable,
+    declared_schema_tags,
+    is_ephemeral_url,
+    open_connection,
+)
+
+if TYPE_CHECKING:
+    from ...migrations import MigrationSpec
+
+__all__ = ["create_db", "create_tables"]
+
+logger = logging.getLogger(__name__)
+
+
+def create_tables(
+    connection: sa.Connection,
+    tables: Iterable[sa.Table],
+    *,
+    resolved: ResolvedDatabase,
+) -> None:
+    """Create *tables* on *connection* as they can physically exist under *resolved*.
+
+    Foreign keys to a tag hosted on another database are left out, since no
+    dialect can express them. When none cross, this creates the requested
+    tables from each table's own metadata. Otherwise same-transaction tables
+    from each requested table's metadata are copied alongside, so kept local
+    foreign keys resolve even when their target tables aren't requested.
+
+    Parameters
+    ----------
+    connection : sqlalchemy.Connection
+        Open connection on the database hosting every table in *tables*.
+    tables : Iterable[sqlalchemy.Table]
+        Schema-tagged tables to create, all hosted on *connection*'s database.
+    resolved : ResolvedDatabase
+        Topology answering which foreign keys can exist.
+
+    Raises
+    ------
+    ValueError
+        If a table has no schema tag, or the tables do not share one database transaction.
+    """
+    tables = list(tables)
+    if not tables:
+        return
+    untagged = sorted(table.name for table in tables if table.schema is None)
+    if untagged:
+        raise ValueError(f"create_tables() needs schema-tagged tables, got untagged {untagged}.")
+    tag_of = {table: table.schema for table in tables if table.schema is not None}
+    schema_tags = set(tag_of.values())
+    if not resolved.tags_share_a_transaction(*schema_tags):
+        raise ValueError(
+            "create_tables() requires all tables to share one database transaction; "
+            f"got schema tags {sorted(schema_tags)}."
+        )
+    # Includes tags claimed only via schema_claims=[...] so
+    # foreign_key_can_span() can resolve them too.
+    physical_schemas = {
+        tag: physical_schema_of(connection, schema_tag=tag)
+        for tag in claimed_schema_tags(connection)
+    }
+    crossing = any(
+        not resolved.foreign_key_can_span(
+            tag_of[table],
+            referred_schema_tag(fk, tag_of[table]),
+            physical_schemas=physical_schemas,
+        )
+        for table in tables
+        for fk in table.foreign_keys
+    )
+    if not crossing:
+        tables_by_metadata: dict[sa.MetaData, list[sa.Table]] = {}
+        for table in tables:
+            tables_by_metadata.setdefault(table.metadata, []).append(table)
+        for metadata, metadata_tables in tables_by_metadata.items():
+            metadata.create_all(connection, tables=metadata_tables, checkfirst=True)
+        return
+
+    related_by_metadata: dict[sa.MetaData, set[sa.Table]] = {}
+    requested_by_metadata: dict[sa.MetaData, set[str]] = {}
+    for table in tables:
+        metadata = table.metadata
+        requested_by_metadata.setdefault(metadata, set()).add(table.key)
+        related_by_metadata.setdefault(metadata, set()).update(
+            candidate
+            for candidate in metadata.tables.values()
+            if candidate.schema is not None
+            and resolved.tags_share_a_transaction(candidate.schema, tag_of[table])
+        )
+
+    for metadata, related in related_by_metadata.items():
+        local_tables = [table for table in metadata.tables.values() if table in related]
+        copies = without_cross_engine_foreign_keys(
+            local_tables, resolved=resolved, physical_schemas=physical_schemas
+        )
+        requested = [table for table in copies if table.key in requested_by_metadata[metadata]]
+        copies[0].metadata.create_all(connection, tables=requested, checkfirst=True)
+
+
+def create_db(
+    resolved: ResolvedDatabase,
+    metadata: sa.MetaData,
+    *,
+    bindable: Bindable | None = None,
+    schema_claims: Iterable[SchemaClaim] = (),
+    migrations: Iterable[MigrationSpec] = (),
+) -> None:
+    """Create every schema-tagged table of *metadata*, then record each spec's head.
+
+    Schema creation (CREATE SCHEMA) happens inside engine creation when
+    this function builds its own engine(s). This function creates the tables
+    themselves, grouped by schema tag and routed to the database hosting each
+    tag, each group created through :func:`create_tables`.
+
+    Parameters
+    ----------
+    resolved : ResolvedDatabase
+    metadata : sqlalchemy.MetaData
+        Every table must declare its schema tag.
+    bindable : Engine, Connection or Session, optional
+        The caller's own bind, required for an ephemeral database. One bind
+        cannot host both databases of a split deployment.
+    schema_claims : Iterable[SchemaClaim], optional
+        Claims for the engines built here, such as the schema a spec keeps its
+        version table in. Ignored when *bindable* is given, which must claim
+        them already. The claims belong to the package that calls this function.
+    migrations : Iterable[MigrationSpec], optional
+        Specs that version the databases created here. Each database that
+        records no revision for a spec is stamped at its head, since it was just
+        created at the current layout.
+
+    Raises
+    ------
+    TypeError
+        If *resolved* is not a ``ResolvedDatabase``.
+    ValueError
+        If a table has no schema tag, or one bind is given for a split database.
+
+    Notes
+    -----
+    Because the engine(s) used here are always freshly built for this
+    one call (or explicitly handed in), there's no window for schema drift
+    between the engine's creation and this call's create_all(), so no
+    separate provenance guard is needed here.
+    """
+    if not isinstance(resolved, ResolvedDatabase):
+        raise TypeError(
+            "create_db() requires a ResolvedDatabase; pass bindable= for an existing engine."
+        )
+    if (
+        bindable is not None
+        and isinstance(resolved, ResolvedCDMDatabase)
+        and not resolved.tags_share_a_transaction("primary", "vocab")
+    ):
+        raise ValueError(
+            "create_db() cannot use one bindable for a split database: one bind cannot host "
+            "both databases. Omit bindable so each role gets its own engine."
+        )
+    logger.debug("Creating database schema")
+    if not metadata.tables:
+        logger.warning(
+            "create_db(): the metadata declares no tables. If this is unexpected, "
+            "the module(s) defining your ORM models likely weren't imported yet. "
+            "SQLAlchemy only registers a model when its module runs."
+        )
+    owned_engines: tuple[sa.Engine, sa.Engine] | None = None
+    primary_bind: Bindable
+    vocab_bind: Bindable
+    if bindable is not None:
+        primary_bind = vocab_bind = bindable
+    else:
+        if is_ephemeral_url(resolved.connection.safe_url):
+            raise ValueError(
+                f"{resolved.name!r} resolves to an ephemeral connection (SQLite ':memory:' "
+                "or shared-cache mode): a freshly built engine would be a separate, empty "
+                "database. Pass the caller's own already-open engine/connection via `bindable`."
+            )
+        claims = tuple(schema_claims)
+        if isinstance(resolved, ResolvedCDMDatabase):
+            owned_engines = resolved.create_engines(schema_claims=claims)
+        else:
+            engine = resolved.create_engine(schema_claims=claims)
+            owned_engines = (engine, engine)
+        primary_bind, vocab_bind = owned_engines
+
+    tables_by_bind: dict[int, tuple[Bindable, dict[str, list[sa.Table]]]] = {}
+    untagged: list[str] = []
+    for table in metadata.tables.values():
+        schema_tag = table.schema
+        if schema_tag is None:
+            untagged.append(table.name)
+            continue
+        bind = resolved.route_for_schema_tag(schema_tag, vocab=vocab_bind, primary=primary_bind)
+        _, tables_by_tag = tables_by_bind.setdefault(id(bind), (bind, {}))
+        tables_by_tag.setdefault(schema_tag, []).append(table)
+
+    if untagged:
+        raise ValueError(
+            f"create_db() found table(s) with no schema tag (Table.schema is None): "
+            f"{sorted(untagged)}. Every table must declare its schema_tag; an untagged "
+            "table would otherwise be silently excluded from create_db()."
+        )
+
+    from ...migrations import HEAD, current_revision, stamp
+
+    specs = tuple(migrations)
+    try:
+        for bind, tables_by_tag in tables_by_bind.values():
+            with open_connection(bind) as connection:
+                tables = [table for tables in tables_by_tag.values() for table in tables]
+                missing = declared_schema_tags(tables) - claimed_schema_tags(connection)
+                if missing:
+                    raise UnregisteredSchemaTagError(
+                        f"create_db(): table(s) declare schema tag(s) {sorted(missing)} that "
+                        "aren't claimed on this connection. Add them to your own "
+                        "create_engines(schema_claims=[...]) call."
+                    )
+                create_tables(connection, tables, resolved=resolved)
+            for spec in specs:
+                if current_revision(spec, bind) is None:
+                    stamp(spec, bind, HEAD)
+    finally:
+        if owned_engines is not None:
+            for engine in dict.fromkeys(owned_engines):
+                engine.dispose()

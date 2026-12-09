@@ -75,9 +75,6 @@ def build_migration_app(
         typer.secho(message, fg=typer.colors.RED, err=True)
         return typer.Exit(1)
 
-    def is_new_database(bind: Engine) -> bool:
-        return is_new is not None and runner.current_revision(spec, bind) is None and is_new(bind)
-
     def run_extras() -> Mapping[str, Any]:
         return extras() if extras is not None else {}
 
@@ -89,26 +86,28 @@ def build_migration_app(
         name="status", help="Show the recorded schema revision. Exits 1 when it needs an upgrade."
     )
     def show_status() -> None:
-        goal = expected or runner.head_revision(spec)
+        hint = f"Run `{command} upgrade`."
         with engine() as bind:
-            current = runner.current_revision(spec, bind)
-            if current == goal:
-                typer.echo(f"The {spec.name} is at the expected schema revision {goal}.")
+            status = runner.revision_status(spec, bind, is_new=is_new, hint=hint, expected=expected)
+            if status.state is runner.RevisionState.MATCHED:
+                typer.echo(f"The {spec.name} is at the expected schema revision {status.expected}.")
                 return
-            if is_new_database(bind):
+            if status.state is runner.RevisionState.NEW:
                 typer.echo(
                     f"The {spec.name} is new and has no recorded revision. No upgrade needed."
                 )
                 return
-            typer.echo(f"Recorded revision: {current or 'none'}. Expected: {goal}.")
+            typer.echo(
+                f"Recorded revision: {status.current or 'none'}. Expected: {status.expected}."
+            )
+            if status.state is runner.RevisionState.AHEAD:
+                typer.echo(f"The {spec.name} is newer than this version. Upgrade the package.")
+                raise typer.Exit(1)
             try:
-                behind = runner.pending(spec, bind, goal)
+                behind = runner.pending(spec, bind, status.expected)
             except MigrationError as exc:
                 raise fail(str(exc)) from exc
-        if behind:
-            typer.echo(f"Pending:\n{_describe(behind)}\nRun `{command} upgrade` to apply them.")
-        else:
-            typer.echo(f"The {spec.name} is newer than this version. Upgrade the package.")
+        typer.echo(f"Pending:\n{_describe(behind)}\n{hint}")
         raise typer.Exit(1)
 
     @app.command(name="upgrade", help="Apply the pending schema revisions.")
@@ -120,22 +119,25 @@ def build_migration_app(
     ) -> None:
         with engine() as bind:
             try:
-                if is_new_database(bind):
-                    goal = expected or runner.head_revision(spec)
+                result = runner.upgrade_or_stamp(
+                    spec, bind, to, is_new=is_new, extras=run_extras(), dry_run=True
+                )
+                if result.stamped is not None:
                     typer.echo(
-                        f"The {spec.name} is new. {'Would record' if dry_run else 'Recorded'} revision {goal}."
+                        f"The {spec.name} is new. {'Would record' if dry_run else 'Recorded'} "
+                        f"revision {result.stamped}."
                     )
-                    if not dry_run:
-                        runner.stamp(spec, bind, goal)
-                    return
-                planned = runner.pending(spec, bind, to)
-                if not planned:
+                elif not result.revisions:
                     typer.echo("Nothing to upgrade.")
                     return
-                typer.echo(f"{'Would apply' if dry_run else 'Applying'}:\n{_describe(planned)}")
+                else:
+                    typer.echo(
+                        f"{'Would apply' if dry_run else 'Applying'}:\n{_describe(result.revisions)}"
+                    )
                 if not dry_run:
-                    runner.upgrade(spec, bind, to, extras=run_extras())
-                    typer.echo("Done.")
+                    runner.upgrade_or_stamp(spec, bind, to, is_new=is_new, extras=run_extras())
+                    if result.stamped is None:
+                        typer.echo("Done.")
             except MigrationError as exc:
                 raise fail(str(exc)) from exc
 

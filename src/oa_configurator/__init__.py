@@ -5,6 +5,7 @@ from .domains.llm.schema import (
     ResolvedModel,
     ResolvedProvider,
 )
+from .domains.resources.creation import create_db, create_tables
 from .domains.resources.schema import (
     SCHEMA_TRANSLATE_MAP_KEY,
     Bindable,
@@ -150,6 +151,8 @@ __all__ = [
     "clone_entry",
     "configure_logging",
     "connection_key",
+    "create_db",
+    "create_tables",
     "database_config_name_of",
     "declared_schema_tags",
     "delete_entry",

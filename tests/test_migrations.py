@@ -16,6 +16,7 @@ import sqlalchemy as sa
 import sqlalchemy.orm as so
 import typer
 from conftest import _FIELD_BY_DIALECT
+from sqlalchemy.exc import IntegrityError
 from typer.testing import CliRunner
 
 from oa_configurator.config import OAConfiguratorConfig
@@ -23,17 +24,21 @@ from oa_configurator.migrations import (
     BASE,
     MigrationError,
     MigrationSpec,
+    RevisionState,
     SchemaRevisionError,
     build_migration_app,
     check_revision,
     current_revision,
     downgrade,
+    ensure_revision,
     head_revision,
     history,
     new_revision,
     pending,
+    revision_status,
     stamp,
     upgrade,
+    upgrade_or_stamp,
     validate_chain,
 )
 from oa_configurator.testing import DIALECT_PARAMS, isolated_test_database
@@ -427,6 +432,192 @@ class TestGate:
             pending(older, migration_engine)
 
 
+class TestRevisionStatus:
+    def status(self, spec, engine, *, is_new=None, expected=None):
+        return revision_status(spec, engine, is_new=is_new, hint=_HINT, expected=expected)
+
+    def test_matched(self, migration_engine, toy, tmp_path):
+        spec = toy(tmp_path)
+        upgrade(spec, migration_engine)
+
+        status = self.status(spec, migration_engine)
+
+        assert (status.state, status.current, status.expected) == (
+            RevisionState.MATCHED,
+            "0003",
+            "0003",
+        )
+        assert status.ok
+
+    def test_new_needs_the_new_database_test(self, migration_engine, toy, tmp_path):
+        spec = toy(tmp_path)
+
+        assert self.status(spec, migration_engine, is_new=lambda bind: True).state is (
+            RevisionState.NEW
+        )
+        assert self.status(spec, migration_engine).state is RevisionState.UNVERSIONED
+
+    def test_unversioned_and_behind_carry_the_hint_and_are_not_ok(
+        self, migration_engine, toy, tmp_path
+    ):
+        spec = toy(tmp_path)
+        unversioned = self.status(spec, migration_engine)
+        upgrade(spec, migration_engine, "0002")
+        behind = self.status(spec, migration_engine)
+
+        assert unversioned.state is RevisionState.UNVERSIONED
+        assert behind.state is RevisionState.BEHIND
+        assert _HINT in unversioned.message
+        assert _HINT in behind.message
+        assert not unversioned.ok
+        assert not behind.ok
+
+    def test_ahead_says_to_upgrade_the_package(self, migration_engine, toy, tmp_path):
+        spec = toy(tmp_path)
+        upgrade(spec, migration_engine)
+
+        status = self.status(spec, migration_engine, expected="0002")
+
+        assert status.state is RevisionState.AHEAD
+        assert "Upgrade the package" in status.message
+
+
+class TestEnsureRevision:
+    def ensure(self, spec, engine, *, is_new=True, writable=True, **kwargs):
+        return ensure_revision(
+            spec, engine, is_new=lambda bind: is_new, hint=_HINT, writable=writable, **kwargs
+        )
+
+    def test_writer_stamps_a_new_database_at_the_expected_revision(
+        self, migration_engine, toy, tmp_path
+    ):
+        spec = toy(tmp_path)
+
+        status = self.ensure(spec, migration_engine, expected="0002")
+
+        assert status.state is RevisionState.NEW
+        assert current_revision(spec, migration_engine) == "0002"
+
+    def test_reader_leaves_a_new_database_unrecorded(self, migration_engine, toy, tmp_path):
+        spec = toy(tmp_path)
+
+        self.ensure(spec, migration_engine, writable=False)
+
+        assert current_revision(spec, migration_engine) is None
+
+    def test_matching_database_is_left_alone(self, migration_engine, toy, tmp_path):
+        spec = toy(tmp_path)
+        upgrade(spec, migration_engine)
+
+        assert self.ensure(spec, migration_engine, is_new=False).state is RevisionState.MATCHED
+
+    def test_mismatch_raises_the_given_error_class(self, migration_engine, toy, tmp_path):
+        class StoreError(SchemaRevisionError, RuntimeError):
+            pass
+
+        with pytest.raises(StoreError, match="records no schema revision") as caught:
+            self.ensure(toy(tmp_path), migration_engine, is_new=False, error=StoreError)
+
+        assert (caught.value.current, caught.value.expected) == (None, "0003")
+
+    def test_losing_the_stamp_race_carries_on(self, migration_engine, toy, tmp_path, monkeypatch):
+        spec = toy(tmp_path)
+        real_stamp = stamp
+
+        def stamped_by_another_writer(spec, bind, revision):
+            real_stamp(spec, bind, revision)
+            raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+
+        monkeypatch.setattr("oa_configurator.migrations.runner.stamp", stamped_by_another_writer)
+
+        self.ensure(spec, migration_engine)
+
+        assert current_revision(spec, migration_engine) == "0003"
+
+    def test_a_stamp_failure_that_recorded_nothing_is_raised(
+        self, migration_engine, toy, tmp_path, monkeypatch
+    ):
+        def failing(spec, bind, revision):
+            raise IntegrityError("INSERT", {}, Exception("not a race"))
+
+        monkeypatch.setattr("oa_configurator.migrations.runner.stamp", failing)
+
+        with pytest.raises(IntegrityError):
+            self.ensure(toy(tmp_path), migration_engine)
+
+
+class TestUpgradeOrStamp:
+    def test_new_database_is_stamped_without_running_revisions(
+        self, migration_engine, toy, tmp_path
+    ):
+        spec = toy(tmp_path)
+
+        result = upgrade_or_stamp(spec, migration_engine, is_new=lambda bind: True)
+
+        assert (result.revisions, result.stamped) == ((), "0003")
+        assert current_revision(spec, migration_engine) == "0003"
+        assert tables(migration_engine) == {spec.version_table}
+
+    def test_dry_run_changes_nothing(self, migration_engine, toy, tmp_path):
+        spec = toy(tmp_path)
+
+        new = upgrade_or_stamp(spec, migration_engine, is_new=lambda bind: True, dry_run=True)
+        old = upgrade_or_stamp(spec, migration_engine, dry_run=True)
+
+        assert new.stamped == "0003"
+        assert [revision.revision for revision in old.revisions] == ["0001", "0002", "0003"]
+        assert current_revision(spec, migration_engine) is None
+        assert tables(migration_engine) == set()
+
+    def test_existing_database_runs_the_pending_revisions(self, migration_engine, toy, tmp_path):
+        spec = toy(tmp_path)
+        upgrade(spec, migration_engine, "0001")
+
+        result = upgrade_or_stamp(spec, migration_engine, is_new=lambda bind: True, extras={})
+
+        assert [revision.revision for revision in result.revisions] == ["0002", "0003"]
+        assert result.stamped is None
+        assert current_revision(spec, migration_engine) == "0003"
+
+    def test_unknown_target_is_refused_for_a_new_database(self, migration_engine, toy, tmp_path):
+        with pytest.raises(MigrationError, match="Unknown"):
+            upgrade_or_stamp(toy(tmp_path), migration_engine, "0099", is_new=lambda bind: True)
+
+
+class TestDdl:
+    def revision(self, spec, body: str) -> None:
+        write_revision(spec.versions, 1, body, downgrade_body=None)
+
+    def test_helpers_change_only_what_is_missing(self, migration_engine, toy, tmp_path):
+        spec = toy(tmp_path, count=0)
+        table = f"toy_{uuid.uuid4().hex[:8]}_ddl"
+        self.revision(
+            spec,
+            f"""
+            from oa_configurator.migrations import (
+                add_column_if_missing,
+                create_table_if_missing,
+                has_column,
+                has_table,
+                revision_schema,
+            )
+            schema = revision_schema(None)
+            assert not has_table("{table}", schema=schema)
+            assert create_table_if_missing("{table}", sa.Column("id", sa.Integer), schema=schema)
+            assert not create_table_if_missing("{table}", sa.Column("id", sa.Integer), schema=schema)
+            assert add_column_if_missing("{table}", sa.Column("extra", sa.Integer), schema=schema)
+            assert not add_column_if_missing("{table}", sa.Column("extra", sa.Integer), schema=schema)
+            assert has_column("{table}", "extra", schema=schema)
+            assert not has_column("{table}", "absent", schema=schema)
+            """,
+        )
+
+        upgrade(spec, migration_engine)
+
+        columns = {column["name"] for column in sa.inspect(migration_engine).get_columns(table)}
+        assert columns == {"id", "extra"}
+
+
 class TestScaffold:
     def test_writes_sequential_revisions_that_chain(self, toy, tmp_path):
         spec = toy(tmp_path, count=0)
@@ -526,7 +717,7 @@ class TestCli:
         result = self.run(app, "status")
 
         assert result.exit_code == 1
-        assert "does not know" in result.output
+        assert "Upgrade the package" in result.output
 
     def test_dry_run_changes_nothing(self, cli, toy, tmp_path):
         spec = toy(tmp_path)

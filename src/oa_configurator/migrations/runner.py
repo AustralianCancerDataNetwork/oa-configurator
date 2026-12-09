@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
 from sqlalchemy import Engine
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from ..domains.resources.sql import Bindable, open_connection
 from .errors import MigrationError, SchemaRevisionError
@@ -22,16 +24,22 @@ __all__ = [
     "BASE",
     "HEAD",
     "Revision",
+    "RevisionState",
+    "RevisionStatus",
+    "UpgradeResult",
     "check_revision",
     "current_revision",
     "downgrade",
+    "ensure_revision",
     "head_revision",
     "history",
     "new_revision",
     "pending",
     "revision_extra",
+    "revision_status",
     "stamp",
     "upgrade",
+    "upgrade_or_stamp",
     "validate_chain",
 ]
 
@@ -318,6 +326,109 @@ def revision_extra(name: str) -> Any:
     return extras[name]
 
 
+class RevisionState(StrEnum):
+    """How a database's recorded revision relates to the revision the code expects."""
+
+    MATCHED = "matched"
+    NEW = "new"
+    UNVERSIONED = "unversioned"
+    BEHIND = "behind"
+    AHEAD = "ahead"
+
+
+@dataclass(frozen=True)
+class RevisionStatus:
+    """A database's recorded revision compared with the expected one.
+
+    Attributes
+    ----------
+    current : str or None
+        Revision recorded in the database, ``None`` when it records none.
+    expected : str
+        Revision the code expects.
+    state : RevisionState
+    message : str
+        Full sentence describing the state, ending with how to resolve a mismatch.
+    """
+
+    current: str | None
+    expected: str
+    state: RevisionState
+    message: str
+
+    @property
+    def ok(self) -> bool:
+        """Whether the database may be used: at the expected revision, or new."""
+        return self.state in (RevisionState.MATCHED, RevisionState.NEW)
+
+
+def revision_status(
+    spec: MigrationSpec,
+    bind: Bindable,
+    *,
+    is_new: Callable[[Bindable], bool] | None = None,
+    hint: str = "",
+    expected: str | None = None,
+) -> RevisionStatus:
+    """Compare the database's recorded revision with the expected one.
+
+    Parameters
+    ----------
+    spec : MigrationSpec
+    bind : Engine, Connection or Session
+    is_new : Callable[[Engine, Connection or Session], bool], optional
+        Called with *bind* only when the database records no revision. Returns
+        whether nothing has been created in it yet. Without it a database that
+        records no revision is never new.
+    hint : str
+        How the user brings the database to the expected revision, appended to
+        the message when it is behind or unversioned.
+    expected : str, optional
+        Revision the code expects. Defaults to the head of *spec*.
+
+    Returns
+    -------
+    RevisionStatus
+    """
+    expected = expected or head_revision(spec)
+    current = current_revision(spec, bind)
+    if current == expected:
+        return RevisionStatus(
+            current, expected, RevisionState.MATCHED, f"The {spec.name} is at revision {expected}."
+        )
+    if current is None:
+        if is_new is not None and is_new(bind):
+            return RevisionStatus(
+                current,
+                expected,
+                RevisionState.NEW,
+                f"The {spec.name} is new and records no revision yet.",
+            )
+        return RevisionStatus(
+            current,
+            expected,
+            RevisionState.UNVERSIONED,
+            f"The {spec.name} records no schema revision, and this version expects "
+            f"{expected}. {hint}".rstrip(),
+        )
+    ids = _ids(spec)
+    if current not in ids or ids.index(current) > ids.index(expected):
+        return RevisionStatus(
+            current,
+            expected,
+            RevisionState.AHEAD,
+            f"The {spec.name} is at schema revision {current}, which is newer than the "
+            f"{expected} this version expects. Upgrade the package.",
+        )
+    return RevisionStatus(
+        current,
+        expected,
+        RevisionState.BEHIND,
+        f"The {spec.name} is at schema revision {current}, and this version expects "
+        f"{expected}. {hint}".rstrip(),
+    )
+
+
 def check_revision(
     spec: MigrationSpec,
     bind: Bindable,
@@ -328,18 +439,7 @@ def check_revision(
 ) -> bool:
     """Raise unless the database is at the expected revision or is new.
 
-    Parameters
-    ----------
-    spec : MigrationSpec
-    bind : Engine, Connection or Session
-    is_new : Callable[[Engine, Connection or Session], bool]
-        Called with *bind* only when the database records no revision. Returns
-        whether nothing has been created in it yet.
-    hint : str
-        How the user brings the database to the expected revision, appended to
-        the message when it is behind.
-    expected : str, optional
-        Revision the code expects. Defaults to the head of *spec*.
+    Parameters are as for :func:`revision_status`.
 
     Returns
     -------
@@ -353,33 +453,126 @@ def check_revision(
         If the database is unversioned but not new, behind the expected
         revision, or ahead of it.
     """
-    expected = expected or head_revision(spec)
-    current = current_revision(spec, bind)
-    if current == expected:
-        return False
-    if current is None:
-        if is_new(bind):
-            return True
-        raise SchemaRevisionError(
-            f"The {spec.name} records no schema revision, and this version expects "
-            f"{expected}. {hint}",
-            current=None,
-            expected=expected,
-        )
-    ids = _ids(spec)
-    if current not in ids or ids.index(current) > ids.index(expected):
-        raise SchemaRevisionError(
-            f"The {spec.name} is at schema revision {current}, which is newer than the "
-            f"{expected} this version expects. Upgrade the package.",
-            current=current,
-            expected=expected,
-        )
-    raise SchemaRevisionError(
-        f"The {spec.name} is at schema revision {current}, and this version expects "
-        f"{expected}. {hint}",
-        current=current,
-        expected=expected,
-    )
+    status = revision_status(spec, bind, is_new=is_new, hint=hint, expected=expected)
+    if not status.ok:
+        raise SchemaRevisionError(status.message, current=status.current, expected=status.expected)
+    return status.state is RevisionState.NEW
+
+
+def ensure_revision(
+    spec: MigrationSpec,
+    bind: Bindable,
+    *,
+    is_new: Callable[[Bindable], bool],
+    hint: str,
+    writable: bool,
+    expected: str | None = None,
+    error: type[SchemaRevisionError] = SchemaRevisionError,
+) -> RevisionStatus:
+    """Refuse a database that is not at the expected revision, and stamp a new one for a writer.
+
+    Two writers that open the same new database at once may both try to stamp
+    it. The one that loses finds the expected revision recorded and carries on.
+
+    Parameters
+    ----------
+    spec : MigrationSpec
+    bind : Engine, Connection or Session
+    is_new : Callable[[Engine, Connection or Session], bool]
+        As for :func:`revision_status`.
+    hint : str
+        As for :func:`revision_status`.
+    writable : bool
+        Whether the caller may write. Only a writer stamps a new database.
+    expected : str, optional
+        Revision the code expects. Defaults to the head of *spec*.
+    error : type[SchemaRevisionError]
+        Raised on a mismatch. A consumer passes its own subclass.
+
+    Returns
+    -------
+    RevisionStatus
+        The status found before any stamp.
+
+    Raises
+    ------
+    SchemaRevisionError
+        Or *error*, if the database is unversioned but not new, behind or ahead.
+    """
+    status = revision_status(spec, bind, is_new=is_new, hint=hint, expected=expected)
+    if not status.ok:
+        raise error(status.message, current=status.current, expected=status.expected)
+    if status.state is RevisionState.NEW and writable:
+        try:
+            stamp(spec, bind, status.expected)
+        except (IntegrityError, ProgrammingError):
+            if current_revision(spec, bind) != status.expected:
+                raise
+    return status
+
+
+@dataclass(frozen=True)
+class UpgradeResult:
+    """What :func:`upgrade_or_stamp` did or, for a dry run, would do.
+
+    Attributes
+    ----------
+    revisions : tuple[Revision, ...]
+        Revisions applied, oldest first. Empty when the database was new.
+    stamped : str or None
+        Revision recorded without running anything because the database was
+        new, ``None`` otherwise.
+    """
+
+    revisions: tuple[Revision, ...]
+    stamped: str | None = None
+
+
+def upgrade_or_stamp(
+    spec: MigrationSpec,
+    bind: Bindable,
+    target: str = HEAD,
+    *,
+    is_new: Callable[[Bindable], bool] | None = None,
+    extras: Mapping[str, Any] | None = None,
+    dry_run: bool = False,
+) -> UpgradeResult:
+    """Bring the database to *target*, recording a new database instead of replaying history.
+
+    Parameters
+    ----------
+    spec : MigrationSpec
+    bind : Engine, Connection or Session
+        Writable.
+    target : str
+        Revision to stop at, or ``"head"``.
+    is_new : Callable[[Engine, Connection or Session], bool], optional
+        As for :func:`revision_status`. A new database is stamped at *target*.
+    extras : Mapping[str, Any], optional
+        Made available to revisions through :func:`revision_extra`.
+    dry_run : bool
+        Change nothing and return what would happen.
+
+    Returns
+    -------
+    UpgradeResult
+
+    Raises
+    ------
+    MigrationError
+        If *target* is unknown.
+    SchemaRevisionError
+        If the recorded revision is unknown to this version.
+    """
+    if is_new is not None and current_revision(spec, bind) is None and is_new(bind):
+        _position(spec, target)
+        if not dry_run:
+            stamp(spec, bind, target)
+        return UpgradeResult((), head_revision(spec) if target == HEAD else target)
+    planned = pending(spec, bind, target)
+    if planned and not dry_run:
+        upgrade(spec, bind, target, extras=extras)
+    return UpgradeResult(planned)
 
 
 def new_revision(spec: MigrationSpec, message: str) -> Path:

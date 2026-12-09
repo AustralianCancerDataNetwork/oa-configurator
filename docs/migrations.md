@@ -68,7 +68,12 @@ A package decides what "new" means for its own database. This one is new when it
 import sqlalchemy as sa
 
 from oa_configurator import open_connection
-from oa_configurator.migrations import HEAD, check_revision, stamp
+from oa_configurator.migrations import SchemaRevisionError, ensure_revision
+
+
+# Each package defines its own error so existing `except RuntimeError` handlers keep working.
+class WidgetStoreVersionError(SchemaRevisionError, RuntimeError):
+    pass
 
 
 def is_new(bind) -> bool:
@@ -77,17 +82,41 @@ def is_new(bind) -> bool:
 
 
 def open_store(engine: sa.Engine, *, writable: bool) -> None:
-    new = check_revision(
+    ensure_revision(
         SPEC,
         engine,
         is_new=is_new,
         hint="Run `my-package migrate upgrade`.",
+        writable=writable,
+        error=WidgetStoreVersionError,
     )
-    if new and writable:
-        stamp(SPEC, engine, HEAD)
 ```
 
-`check_revision` raises `SchemaRevisionError` when the database is behind, ahead of the installed code, or has no recorded revision although it already holds data. The error carries `current` and `expected`. `is_new` receives the bind and is called only when no revision is recorded. A database for which it returns true is reported as new, and the caller decides whether to stamp it. Pass `expected` to compare against a revision other than head.
+`ensure_revision` raises when the database is behind, ahead of the installed code, or has no recorded revision although it already holds data. The error carries `current` and `expected`, and is the class passed as `error`, so a package can raise its own. `is_new` receives the bind and is called only when no revision is recorded. A new database is stamped at the expected revision when `writable` is true and left alone otherwise. Two writers that open the same new database at once may both try to stamp it, and the one that loses carries on. Pass `expected` to compare against a revision other than head.
+
+`revision_status` returns the same comparison without raising: a `RevisionStatus` with the recorded and expected revision, a `RevisionState` (`MATCHED`, `NEW`, `UNVERSIONED`, `BEHIND` or `AHEAD`) and a message. Use it to report on a database. `check_revision` is the lower level form of `ensure_revision` that only reports whether the database is new.
+
+## Upgrade a database
+
+`upgrade_or_stamp(spec, bind, target, is_new=..., dry_run=...)` brings a database to `target`. A new database is stamped at `target` instead of replaying the history. It returns an `UpgradeResult` with the revisions applied, or the revision stamped. With `dry_run=True` nothing changes and the result says what would happen.
+
+## Changes that are safe to repeat
+
+A database created at a later layout still replays every revision from the start, so a revision checks before it changes. Call these from inside `upgrade()`.
+
+| Function | Purpose |
+|----------|---------|
+| `has_table(name, schema=...)` | Whether the table exists |
+| `has_column(table, column, schema=...)` | Whether the table has the column |
+| `create_table_if_missing(name, *columns, schema=...)` | Create the table unless it exists |
+| `add_column_if_missing(table, column, schema=...)` | Add the column unless it exists |
+| `revision_schema(tag)` | Physical schema of a schema tag on the running connection |
+
+Schemas are physical names. Alembic builds `ALTER TABLE` from the name it is given and the connection's schema translate map does not rewrite it, so resolve a tag with `revision_schema` before passing it on.
+
+## Create a database
+
+`create_db(resolved, metadata, schema_claims=..., migrations=...)` creates every schema-tagged table of `metadata` on the databases a resolved database spans, routing each tag to the database that hosts it. Each spec in `migrations` is stamped at its head on every database that records no revision for it, because the database was just created at the current layout. `schema_claims` are added to the engines it builds, for example the schema a spec keeps its version table in. `create_tables(connection, tables, resolved=...)` creates a given set of tables on one connection and leaves out foreign keys to a database that cannot hold them.
 
 ## Command line
 
@@ -110,4 +139,4 @@ app.add_typer(
 
 The app has `history`, `status` (exit code 1 when an upgrade is needed), `upgrade [--to] [--dry-run]` and `stamp`. `downgrade` is added when the spec supports it, and `new` when `include_new=True`. The commands dispose the engine that `open_engine` returns.
 
-`is_new` is optional. With it, a new database needs no upgrade: `status` reports it as fine and `upgrade` records the expected revision instead of replaying the history. Without it, a database that records no revision is treated as old and every revision runs. Add package specific commands to the returned app as to any Typer app.
+`is_new` is optional. With it, a new database needs no upgrade: `status` reports it as fine and `upgrade` records the expected revision instead of replaying the history, as `upgrade_or_stamp` does. Without it, a database that records no revision is treated as old and every revision runs. Add package specific commands to the returned app as to any Typer app.

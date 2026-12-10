@@ -116,7 +116,7 @@ Schemas are physical names. Alembic builds `ALTER TABLE` from the name it is giv
 
 ## Create a database
 
-`create_db(resolved, metadata, schema_claims=..., migrations=...)` creates every schema-tagged table of `metadata` on the databases a resolved database spans, routing each tag to the database that hosts it. Each spec in `migrations` is stamped at its head on every database that records no revision for it, because the database was just created at the current layout. `schema_claims` are added to the engines it builds, for example the schema a spec keeps its version table in. `create_tables(connection, tables, resolved=...)` creates a given set of tables on one connection and leaves out foreign keys to a database that cannot hold them.
+`create_db(resolved, metadata, schema_claims=..., migrations=...)` creates every schema-tagged table of `metadata` on the databases a resolved database spans, routing each tag to the database that hosts it. Each spec in `migrations` is stamped at its head on every database that held none of the metadata's tables beforehand and records no revision for it, because that database was created at the current layout. A database that already held tables is left unversioned, since its tables may predate the current layout. Upgrade or stamp it with the command line. `schema_claims` are added to the engines it builds, for example the schema a spec keeps its version table in. `create_tables(connection, tables, resolved=...)` creates a given set of tables on one connection and leaves out foreign keys to a database that cannot hold them.
 
 ## Command line
 

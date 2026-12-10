@@ -10,15 +10,15 @@ from pathlib import Path
 
 from sqlalchemy import MetaData
 
-from ..domains.resources.sql import Bindable
+from ..domains.resources.sql import Bindable, Role
 
 __all__ = ["MigrationSpec", "version_table_name"]
 
 _MAX_IDENTIFIER_LENGTH = 63
 
 
-def version_table_name(prefix: str, database_config_name: str) -> str:
-    """Name of the version table that records the revision of one database entry.
+def version_table_name(prefix: str, database_config_name: str, role: Role = Role.PRIMARY) -> str:
+    """Name of the version table that records the revision of one engine of a database entry.
 
     Parameters
     ----------
@@ -26,18 +26,24 @@ def version_table_name(prefix: str, database_config_name: str) -> str:
         The package's version table name, for example ``"my_package_alembic_version"``.
     database_config_name : str
         The ``[databases.*]`` entry whose revision the table records.
+    role : Role, optional
+        The role the engine was built for, see :func:`role_of`. A vocabulary
+        engine on the same database as the primary engine, logging in as another
+        user, records its own revision.
 
     Returns
     -------
     str
-        ``<prefix>_<slug of the entry name>``, shortened with a hash of the
-        entry name when it would exceed the 63 byte identifier limit.
+        ``<prefix>_<slug of the entry name>``, followed by ``__<role>`` for any
+        role other than the primary. It is shortened with a hash of the entry
+        name and role when it would exceed the 63 byte identifier limit.
     """
     slug = re.sub(r"[^a-z0-9_]+", "_", database_config_name.lower()).strip("_")
-    name = f"{prefix}_{slug}"
+    suffix = "" if role == Role.PRIMARY else f"__{role.value}"
+    name = f"{prefix}_{slug}{suffix}"
     if len(name) <= _MAX_IDENTIFIER_LENGTH:
         return name
-    digest = hashlib.sha1(database_config_name.encode()).hexdigest()[:10]
+    digest = hashlib.sha1(f"{database_config_name}{suffix}".encode()).hexdigest()[:10]
     return f"{name[: _MAX_IDENTIFIER_LENGTH - len(digest) - 1]}_{digest}"
 
 

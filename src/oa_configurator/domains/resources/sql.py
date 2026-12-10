@@ -40,6 +40,7 @@ SCHEMA_TRANSLATE_MAP_KEY = "schema_translate_map"
 # without threading through an entire resolved DB config.
 EXECUTION_OPTION_DATABASE_CONFIG_NAME = "oa_configurator_database_config_name"
 EXECUTION_OPTION_TEST_ONLY = "oa_configurator_test_only"
+EXECUTION_OPTION_ROLE = "oa_configurator_role"
 
 logger = logging.getLogger(__name__)
 

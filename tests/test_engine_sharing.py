@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import sqlalchemy as sa
+
 from oa_configurator import (
     CDMDatabaseConfig,
     ConnectionConfig,
@@ -13,6 +15,7 @@ from oa_configurator import (
     Resolver,
     Role,
     StackConfig,
+    role_of,
 )
 from oa_configurator.domains.resources.schema import ResolvedConnection
 
@@ -143,3 +146,25 @@ class TestCreateEngines:
             resolved.connection_for_schema_tag(Role.PRIMARY).physical_identity()
             != resolved.connection_for_schema_tag(Role.VOCAB).physical_identity()
         )
+
+
+class TestRoleOf:
+    def test_each_engine_reports_the_role_it_was_built_for(self, tmp_path):
+        stack = StackConfig.for_session(
+            connections={
+                name: ConnectionConfig(dialect=Dialect.SQLITE, database_name=str(tmp_path / name))
+                for name in ("primary", "vocab")
+            },
+            databases={"cdm": CDMDatabaseConfig(connection="primary", vocab_connection="vocab")},
+        )
+        resolved = Resolver(stack).resolve_database("cdm")
+        assert isinstance(resolved, ResolvedCDMDatabase)
+
+        primary, vocab = resolved.create_engines(register_claims=False)
+
+        assert (role_of(primary), role_of(vocab)) == (Role.PRIMARY, Role.VOCAB)
+        primary.dispose()
+        vocab.dispose()
+
+    def test_a_bind_not_built_by_create_engine_has_no_role(self):
+        assert role_of(sa.create_engine("sqlite://")) is None

@@ -36,6 +36,7 @@ from .domains.resources.schema_registry import (
     database_config_name_of,
     find_table_in_other_schemas,
     physical_schema_of,
+    role_of,
 )
 from .domains.resources.sql import (
     Dialect,
@@ -179,6 +180,7 @@ __all__ = [
     "remove_tool_section",
     "rename_entry",
     "requires_host",
+    "role_of",
     "safe_endpoint",
     "save_stack_config",
     "schema_if_supported",

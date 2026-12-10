@@ -20,7 +20,7 @@ SPEC = MigrationSpec(
 
 The revision is stored in a version table in the database, one row holding the id of the last applied revision. It travels with backups and copied files.
 
-`version_table` takes a string or a function of the bind, so a package can keep one version table per store. `version_table_schema` is a function of the bind as well, not a schema tag, so a schema that is resolved beneath `create_engine` can use it. It defaults to no schema. Binds are an `Engine`, a `Connection` or a `Session`.
+`version_table` takes a string or a function of the bind, so a package can keep one version table per store. `version_table_name(prefix, database_config_name)` builds a table name for a `[databases.*]` entry, shortened to fit the identifier limit. `version_table_schema` is a function of the bind as well, not a schema tag, so a schema that is resolved beneath `create_engine` can use it. It defaults to no schema. Binds are an `Engine`, a `Connection` or a `Session`.
 
 ## Write revisions
 

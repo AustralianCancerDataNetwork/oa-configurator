@@ -40,6 +40,7 @@ from oa_configurator.migrations import (
     upgrade,
     upgrade_or_stamp,
     validate_chain,
+    version_table_name,
 )
 from oa_configurator.testing import DIALECT_PARAMS, isolated_test_database
 
@@ -828,3 +829,16 @@ class TestCli:
         assert self.run(without, "new", "x").exit_code == 2
         assert self.run(with_new, "new", "Add widgets").exit_code == 0
         assert (spec.versions / "0001_add_widgets.py").exists()
+
+
+class TestVersionTableName:
+    def test_prefixes_a_slug_of_the_entry_name(self):
+        assert version_table_name("pkg_version", "My Store") == "pkg_version_my_store"
+
+    def test_a_long_entry_name_is_shortened_within_the_identifier_limit(self):
+        long_name = "store_" + "x" * 100
+        name = version_table_name("pkg_version", long_name)
+
+        assert len(name) <= 63
+        assert name != version_table_name("pkg_version", long_name + "y")
+        assert name == version_table_name("pkg_version", long_name)

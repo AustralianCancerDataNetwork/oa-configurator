@@ -36,7 +36,7 @@ from .runner import (
     upgrade_or_stamp,
     validate_chain,
 )
-from .spec import MigrationSpec
+from .spec import MigrationSpec, version_table_name
 
 __all__ = [
     "BASE",
@@ -68,4 +68,5 @@ __all__ = [
     "upgrade",
     "upgrade_or_stamp",
     "validate_chain",
+    "version_table_name",
 ]

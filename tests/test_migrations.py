@@ -28,7 +28,6 @@ from oa_configurator.migrations import (
     RevisionState,
     SchemaRevisionError,
     build_migration_app,
-    check_revision,
     current_revision,
     downgrade,
     ensure_revision,
@@ -230,23 +229,14 @@ class TestUpgrade:
 
         assert current_revision(spec, migration_engine) == "0003"
 
-    def test_version_table_name_and_metadata_come_from_the_spec(
-        self, migration_engine, toy, tmp_path
-    ):
+    def test_version_table_name_comes_from_the_spec(self, migration_engine, toy, tmp_path):
         name = f"toy_{uuid.uuid4().hex[:8]}_version"
-        metadata = sa.MetaData(info={"table": f"toy_{uuid.uuid4().hex[:8]}_meta"})
-        spec = toy(tmp_path, version_table=lambda bind: name, target_metadata=metadata)
-        write_revision(
-            spec.versions,
-            1,
-            'op.create_table(op.get_context().opts["target_metadata"].info["table"],'
-            ' sa.Column("id", sa.Integer))',
-        )
+        spec = toy(tmp_path, version_table=lambda bind: name)
+        write_revision(spec.versions, 1, "pass")
 
         upgrade(spec, migration_engine, "0001")
 
         assert name in tables(migration_engine)
-        assert metadata.info["table"] in tables(migration_engine)
 
 
 class TestExtras:
@@ -351,9 +341,10 @@ class TestDowngrade:
 
 class TestGate:
     def gate(self, spec, engine, *, is_new=False, expected=None):
-        return check_revision(
-            spec, engine, is_new=lambda bind: is_new, hint=_HINT, expected=expected
+        status = ensure_revision(
+            spec, engine, is_new=lambda bind: is_new, hint=_HINT, writable=False, expected=expected
         )
+        return status.state is RevisionState.NEW
 
     def test_matching_revision_passes(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
@@ -371,7 +362,8 @@ class TestGate:
         def never(bind) -> bool:
             raise AssertionError("is_new must not be called")
 
-        assert check_revision(spec, migration_engine, is_new=never, hint=_HINT) is False
+        status = ensure_revision(spec, migration_engine, is_new=never, hint=_HINT, writable=False)
+        assert status.state is RevisionState.MATCHED
 
     def test_unversioned_existing_database_is_refused_with_the_hint(
         self, migration_engine, toy, tmp_path

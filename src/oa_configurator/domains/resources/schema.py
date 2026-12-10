@@ -32,6 +32,7 @@ from .schema_registry import (
 )
 from .sql import (
     EXECUTION_OPTION_DATABASE_CONFIG_NAME,
+    EXECUTION_OPTION_ROLE,
     EXECUTION_OPTION_TEST_ONLY,
     SCHEMA_TRANSLATE_MAP_KEY,
     Bindable,
@@ -1189,6 +1190,7 @@ class ResolvedDatabase:
             **{
                 SCHEMA_TRANSLATE_MAP_KEY: translate_map,
                 EXECUTION_OPTION_DATABASE_CONFIG_NAME: self.name,
+                EXECUTION_OPTION_ROLE: role,
                 EXECUTION_OPTION_TEST_ONLY: connection_test_only,
             }
         )

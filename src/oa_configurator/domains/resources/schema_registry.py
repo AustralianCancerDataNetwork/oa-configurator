@@ -29,6 +29,7 @@ from .sql import (
     DUCKDB_PARTIAL_INDEX_POLICY_APPLICATION_ENFORCED,
     DUCKDB_PARTIAL_INDEX_POLICY_KEY,
     EXECUTION_OPTION_DATABASE_CONFIG_NAME,
+    EXECUTION_OPTION_ROLE,
     SCHEMA_TRANSLATE_MAP_KEY,
     Bindable,
     Dialect,
@@ -969,6 +970,19 @@ def database_config_name_of(bindable: Bindable) -> str | None:
     bindable : Engine | Connection | Session
     """
     return _as_bind(bindable).get_execution_options().get(EXECUTION_OPTION_DATABASE_CONFIG_NAME)
+
+
+def role_of(bindable: Bindable) -> Role | None:
+    """The role whose connection built *bindable*, or None if it wasn't built by ``create_engine()``.
+
+    A colocated CDM database has one engine, built for ``Role.PRIMARY``. A
+    vocabulary connection that needs its own engine is built for ``Role.VOCAB``.
+
+    Parameters
+    ----------
+    bindable : Engine | Connection | Session
+    """
+    return _as_bind(bindable).get_execution_options().get(EXECUTION_OPTION_ROLE)
 
 
 def claimed_schema_tags(bindable: Bindable) -> set[str]:

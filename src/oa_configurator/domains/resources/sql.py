@@ -18,6 +18,7 @@ from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import overload
 
 import sqlalchemy as sa
@@ -417,6 +418,18 @@ def supports_schemas(bindable: Bindable | str) -> bool:
     return _profile_for(dialect_name).supports_schemas
 
 
+def default_schema(bindable: Bindable | str) -> str | None:
+    """The dialect's own default schema name, or None when it has none fixed.
+
+    Parameters
+    ----------
+    bindable : Engine | Connection | Session | str
+        A live bindable, or a dialect name directly.
+    """
+    dialect_name = bindable if isinstance(bindable, str) else _as_bind(bindable).dialect.name
+    return _profile_for(dialect_name).default_schema
+
+
 def schema_if_supported(physical_schema: str | None, bindable: Bindable | str) -> str | None:
     """physical_schema if bindable's dialect has a genuine multi-schema concept, else None."""
     return physical_schema if supports_schemas(bindable) else None
@@ -504,7 +517,11 @@ def connection_key(url: sa.URL) -> str:
     str
         ``"<host>:<port>/<database>"``, empty parts left blank.
     """
-    port = canonical_port(url.get_backend_name(), url.port)
+    backend = url.get_backend_name()
+    if url.host is None and not requires_host(backend) and not is_ephemeral_url(url):
+        # A file database is identified by its resolved path, not by how it is spelled.
+        return f":/{Path(url.database or '').expanduser().resolve()}"
+    port = canonical_port(backend, url.port)
     return f"{canonical_host(url.host) or ''}:{port or ''}/{url.database or ''}"
 
 

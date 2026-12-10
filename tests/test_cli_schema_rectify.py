@@ -133,9 +133,8 @@ def test_acknowledge_schema_migration_leaves_two_entries_coexisting(
     Role.PRIMARY: acknowledging the generic entry's drift must not disturb
     the CDM entry's own, already-clean row.
 
-    Deliberately not two CDM entries: _check_database_entries_exclusive
-    forbids two CDM entries sharing a primary connection within one real
-    config, so that shape could never arise from an actual config.toml.
+    The two entries use different schemas, as the placement rule requires
+    of entries on one connection.
     """
     cdm_name = f"rectify_db_{uuid.uuid4().hex[:8]}"
     generic_name = f"rectify_db_{uuid.uuid4().hex[:8]}"

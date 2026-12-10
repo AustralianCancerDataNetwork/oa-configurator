@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
@@ -44,6 +45,8 @@ from .sql import (
     schema_if_supported,
     supports_schemas,
 )
+
+logger = logging.getLogger(__name__)
 
 MIGRATION_COMMAND = (
     "uv run https://raw.githubusercontent.com/AustralianCancerDataNetwork/oa-configurator/"
@@ -704,6 +707,23 @@ class DatabaseConfig[KindT: DatabaseKind](SecretSafeBaseModel, Sectioned):
         """
         return self.connection
 
+    def _schema_for_role(self, role: Role) -> str | None:
+        """Configured schema of *role*, None when it is not set."""
+        for field_name, field_role in _iter_schema_roles(type(self)):
+            if field_role == role:
+                return getattr(self, field_name)
+        return None
+
+    def role_placements(self) -> dict[Role, tuple[str, str | None]]:
+        """Connection name and effective configured schema of each role of this entry.
+
+        An unset schema stays None, which means the connection's default schema.
+        """
+        return {
+            role: (self.connection_name_for_role(role), self._schema_for_role(role))
+            for _, role in _iter_schema_roles(type(self))
+        }
+
 
 class GenericDatabaseConfig(DatabaseConfig[Literal[DatabaseKind.GENERIC]], Referenceable):
     """A connection plus one optional schema. No CDM role-splitting.
@@ -872,6 +892,25 @@ class ResolvedConnection:
         whether a role is genuinely hosted elsewhere.
         """
         return connection_key(self._engine_url)
+
+    def physical_identity(self) -> tuple[str, str | None]:
+        """The physical database and the user this connection logs in as.
+
+        Two connections with one identity are served by one engine. The user
+        is part of it because credentials decide what an engine may do.
+        """
+        return (self.physical_key(), self._engine_url.username)
+
+    def uses_same_engine_as(self, other: ResolvedConnection) -> bool:
+        """Can one engine serve both connections?
+
+        True when both address the same persistent database under the same
+        user. The same database under another user needs its own engine,
+        since the other user's privileges and default schema can differ.
+        """
+        if is_ephemeral_url(self._engine_url) or is_ephemeral_url(other._engine_url):
+            return False
+        return self.physical_identity() == other.physical_identity()
 
     def addresses_same_database_as(self, other: ResolvedConnection) -> bool:
         """Do self and other address the same physical database?
@@ -1304,15 +1343,15 @@ class ResolvedDatabase:
     def tags_share_a_transaction(self, *schema_tags: Role | str) -> bool:
         """Can one transaction cover statements against all of *schema_tags*?
 
-        True only when every tag resolves to the same physical database.
-        Nothing provides atomicity across two engines, so a caller needing
-        all-or-nothing behaviour must check this first. Vacuously true for
-        no tags or one tag.
+        True only when every tag resolves to one engine: the same physical
+        database under the same user. Nothing provides atomicity across two
+        engines, even on one database, so a caller needing all-or-nothing
+        behaviour must check this first. Vacuously true for no tags or one tag.
         """
         keys = {
             ("ephemeral", id(connection))
             if is_ephemeral_url(connection._engine_url)
-            else ("persistent", connection.physical_key())
+            else ("persistent", connection.physical_identity())
             for tag in schema_tags
             for connection in (self.connection_for_schema_tag(tag),)
         }
@@ -1338,13 +1377,13 @@ class ResolvedDatabase:
             return configured
 
         resolved = dict(configured)
-        defaults: dict[str, str | None] = {}
+        defaults: dict[tuple[str, str | None], str | None] = {}
         for tag in unset:
             connection = self.connection_for_schema_tag(tag)
-            key = connection.physical_key()
-            if key not in defaults:
-                defaults[key] = self._probe_connection_default(connection, probe_options)
-            resolved[tag] = defaults[key]
+            identity = connection.physical_identity()
+            if identity not in defaults:
+                defaults[identity] = self._probe_connection_default(connection, probe_options)
+            resolved[tag] = defaults[identity]
         return resolved
 
     @staticmethod
@@ -1355,7 +1394,7 @@ class ResolvedDatabase:
         use_built_engine = (
             built_engine is not None
             and options.built_connection is not None
-            and connection.physical_key() == options.built_connection.physical_key()
+            and connection.physical_identity() == options.built_connection.physical_identity()
         )
         engine = (
             built_engine if use_built_engine else connection.create_engine(**options.engine_kwargs)
@@ -1663,9 +1702,16 @@ class ResolvedCDMDatabase(ResolvedDatabase):
         primary = self._build_engine(Role.PRIMARY, **options)
         if (
             self.connection.name == self.vocab_connection.name
-            or self.connection.addresses_same_database_as(self.vocab_connection)
+            or self.connection.uses_same_engine_as(self.vocab_connection)
         ):
             return primary, primary
+        if self.connection.addresses_same_database_as(self.vocab_connection):
+            logger.info(
+                "databases.%s: the primary and vocab connections address the same database "
+                "under different users, so they run as two engines and queries across roles "
+                "run in Python. Use the same user in both connections to run them as one engine.",
+                self.name,
+            )
         return primary, self._build_engine(Role.VOCAB, **options)
 
     def __repr__(self) -> str:

@@ -6,7 +6,6 @@ attributes = context.config.attributes
 
 context.configure(
     connection=attributes["connection"],
-    target_metadata=attributes["target_metadata"],
     version_table=attributes["version_table"],
     version_table_schema=attributes["version_table_schema"],
     transaction_per_migration=True,

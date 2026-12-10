@@ -8,8 +8,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import MetaData
-
 from ..domains.resources.sql import Bindable, Role
 
 __all__ = ["MigrationSpec", "version_table_name"]
@@ -70,8 +68,6 @@ class MigrationSpec:
     version_table_schema : Callable[[Bindable], str or None]
         Physical schema of the version table. Resolved by a function, not a
         schema tag, so a schema that sits beneath ``create_engine`` can use it.
-    target_metadata : sqlalchemy.MetaData, optional
-        Made available to revisions through the Alembic context options.
     downgrade : bool
         Whether the consumer supports downgrades. When ``False`` the runner
         refuses to downgrade and the scaffold writes no ``downgrade()``.
@@ -81,7 +77,6 @@ class MigrationSpec:
     versions: Path
     version_table: str | Callable[[Bindable], str]
     version_table_schema: Callable[[Bindable], str | None] = _no_schema
-    target_metadata: MetaData | None = None
     downgrade: bool = False
 
     def table_name(self, bind: Bindable) -> str:

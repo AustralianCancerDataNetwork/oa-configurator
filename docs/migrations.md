@@ -94,7 +94,7 @@ def open_store(engine: sa.Engine, *, writable: bool) -> None:
 
 `ensure_revision` raises when the database is behind, ahead of the installed code, or has no recorded revision although it already holds data. The error carries `current` and `expected`, and is the class passed as `error`, so a package can raise its own. `is_new` receives the bind and is called only when no revision is recorded. A new database is stamped at the expected revision when `writable` is true and left alone otherwise. Two writers that open the same new database at once may both try to stamp it, and the one that loses carries on. Pass `expected` to compare against a revision other than head.
 
-`revision_status` returns the same comparison without raising: a `RevisionStatus` with the recorded and expected revision, a `RevisionState` (`MATCHED`, `NEW`, `UNVERSIONED`, `BEHIND` or `AHEAD`) and a message. Use it to report on a database. `check_revision` is the lower level form of `ensure_revision` that only reports whether the database is new.
+`revision_status` returns the same comparison without raising: a `RevisionStatus` with the recorded and expected revision, a `RevisionState` (`MATCHED`, `NEW`, `UNVERSIONED`, `BEHIND` or `AHEAD`) and a message. Use it to report on a database.
 
 ## Upgrade a database
 

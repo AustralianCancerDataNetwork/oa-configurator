@@ -27,7 +27,6 @@ __all__ = [
     "RevisionState",
     "RevisionStatus",
     "UpgradeResult",
-    "check_revision",
     "current_revision",
     "downgrade",
     "ensure_revision",
@@ -178,7 +177,6 @@ def _run(spec: MigrationSpec, bind: Bindable, extras: Mapping[str, Any], run: An
     """
     config = _config(spec.versions, downgrade=spec.downgrade)
     config.attributes.update(
-        target_metadata=spec.target_metadata,
         version_table=spec.table_name(bind),
         version_table_schema=spec.version_table_schema(bind),
         extras=dict(extras),
@@ -427,36 +425,6 @@ def revision_status(
         f"The {spec.name} is at schema revision {current}, and this version expects "
         f"{expected}. {hint}".rstrip(),
     )
-
-
-def check_revision(
-    spec: MigrationSpec,
-    bind: Bindable,
-    *,
-    is_new: Callable[[Bindable], bool],
-    hint: str,
-    expected: str | None = None,
-) -> bool:
-    """Raise unless the database is at the expected revision or is new.
-
-    Parameters are as for :func:`revision_status`.
-
-    Returns
-    -------
-    bool
-        ``True`` when the database is new and the caller should stamp it,
-        ``False`` when it is at the expected revision.
-
-    Raises
-    ------
-    SchemaRevisionError
-        If the database is unversioned but not new, behind the expected
-        revision, or ahead of it.
-    """
-    status = revision_status(spec, bind, is_new=is_new, hint=hint, expected=expected)
-    if not status.ok:
-        raise SchemaRevisionError(status.message, current=status.current, expected=status.expected)
-    return status.state is RevisionState.NEW
 
 
 def ensure_revision(

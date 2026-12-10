@@ -218,23 +218,53 @@ oa-configurator owns the guard, the bookkeeping table, and the CLI-level remedia
 
 ---
 
-## Config-time entry exclusivity { #entry-exclusivity }
+## Config-time validation { #entry-exclusivity }
 
-`StackConfig` validates at load time that no two independent entries can be configured against the same physical connection in a way that would make the schema registry's per-entry scoping above load-bearing in the first place:
+`StackConfig` validates at load time which entries may coexist. One function, `validate_stack` in `oa_configurator.stack_validation`, runs every rule in four layers and reports every violation it finds in one error. A reference that does not resolve is reported alone, since the later rules read through references. `Resolver.with_overrides` rebuilds a `StackConfig`, so overrides are checked the same way.
 
-- No two `[connections.*]` entries may describe the same `(dialect, host, port, database_name, user)` identity
-    - differing only by `user` (e.g. a low-privilege app role vs. an admin role against the same server) is a legitimate, distinct connection. 
-    - **Exceptions**:
-        - `test_only` connections: tests routinely clone the one real test server under several connection names purely to exercise multi-connection routing, with no need for genuine physical separation and 
-        - any genuinely ephemeral SQLite URL: two engines on the same `:memory:` URL are, by SQLAlchemy's own semantics, disconnected databases, not the same one.
-- No two CDM database entries, and no two vector-store entries, may share a primary-connection identity
-    - Deliberately not cross-checked against each other: a vector store's backing database sharing a connection with a CDM entry is the "extend this CDM's database with embedding storage" pattern, and must stay legal.
-- Several CDM entries sharing one `vocab_connection` is explicitly allowed and unchecked
-    - the standard OMOP pattern: one shared vocabulary reused across many CDM instances
-    - only each entry's own primary connection participates in the exclusivity check above.
-- A CDM's `vocab_connection` physically coinciding with *another* entry's primary connection is allowed but logs a warning
-    - most likely a copy-paste/typo, to flag without forbidding a deliberate choice.
-    - the registry's per-entry keying keeps it drift-safe
+| Layer | What it decides |
+|-------|-----------------|
+| shape | every reference names an entry of the right kind, and the connections of one database entry agree on `test_only` |
+| capabilities | schemas are only set where the dialect has schemas, and the names are usable (not blank, padded, over 63 bytes or a system schema) |
+| placement | which physical database and schema each role of each database entry lands on |
+| credentials | whether two connection entries are duplicates |
+
+A placement is a physical database (`host:port/database`, written `connection_key`) plus a physical schema. The user is not part of it, so a database is one database whoever logs in to it. An unset schema counts as the dialect's default schema (`public` on Postgres, `main` on DuckDB), and a dialect without schemas has none. A file database is keyed by its resolved path.
+
+### Allowed topologies
+
+Everything not listed is rejected.
+
+| Topology | Postgres | DuckDB | SQLite |
+|----------|----------|--------|--------|
+| one CDM entry on its own connection | yes | yes | yes |
+| split CDM, `vocab_connection` on another database | yes | yes | yes |
+| several CDM entries on one connection, all schemas different | yes | yes | no |
+| several CDM entries sharing one `vocab_connection`, vocab schemas different | yes | yes | no |
+| a CDM entry whose `vocab_connection` is another entry's connection, schemas different | yes | yes | no |
+| a CDM entry and a generic entry on one connection, schemas different | yes | yes | no |
+| several vector stores on one connection, schemas different | yes | yes | no |
+| two entries in one schema of one database, including both unset | no | no | no |
+| two vector stores backed by one database entry | no | no | no |
+| two connection entries with the same database and user | no | no | no |
+| a `test_only` connection on a production database | no | no | no |
+
+No two database entries may share a schema. Table names are defined in code, so the config cannot show that two entries would not create a table of the same name, and the database does not catch it either: `create_all` skips an existing table by name without comparing columns, and the clash only surfaces later as a failing query. Give one entry its own schema or its own database. SQLite has no schemas, so it holds one entry per database file. Two entries on in-memory databases never share a place, because each connection is a database of its own.
+
+### Where the user decides
+
+| Decision | User matters |
+|----------|--------------|
+| two connection entries are duplicates | yes, same database and same user |
+| credentials an engine is built with | yes |
+| two roles run on one engine | yes, same database and same user |
+| a foreign key spans two schemas | yes, since it needs one engine and the privileges can differ |
+| the default schema probed for an unset schema | yes, it can differ per user |
+| two entries share a schema | no |
+| a `test_only` connection twins a production one | no |
+| schema registry rows | no |
+
+A CDM entry whose `vocab_connection` addresses the same database as another user gets two engines, so queries across roles run in Python. oa-configurator logs one info line saying so. Using the same user in both connections gives one engine.
 
 !!! note
     - Registry rows are stored in, and scoped by, the database itself; how a connection entry spells the host doesn’t affect them.

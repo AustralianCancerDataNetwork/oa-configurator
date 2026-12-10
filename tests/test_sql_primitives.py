@@ -376,6 +376,24 @@ class TestConnectionKey:
         assert connection_key(a) == connection_key(b)
 
 
+class TestFileDatabaseKey:
+    def test_a_relative_and_an_absolute_path_to_one_file_share_a_key(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        relative = sa.make_url("sqlite:///store.db")
+        absolute = sa.make_url(f"sqlite:///{tmp_path / 'store.db'}")
+        assert connection_key(relative) == connection_key(absolute)
+
+    def test_a_path_with_a_parent_step_shares_the_key_of_the_plain_path(self, tmp_path):
+        plain = sa.make_url(f"sqlite:///{tmp_path / 'store.db'}")
+        stepped = sa.make_url(f"sqlite:///{tmp_path / 'sub' / '..' / 'store.db'}")
+        assert connection_key(plain) == connection_key(stepped)
+
+    def test_different_files_have_different_keys(self, tmp_path):
+        first = sa.make_url(f"sqlite:///{tmp_path / 'a.db'}")
+        second = sa.make_url(f"sqlite:///{tmp_path / 'b.db'}")
+        assert connection_key(first) != connection_key(second)
+
+
 class TestCanonicalHost:
     def test_resolves_localhost_to_canonical_loopback_identity(self):
         from oa_configurator.domains.resources.sql import canonical_host

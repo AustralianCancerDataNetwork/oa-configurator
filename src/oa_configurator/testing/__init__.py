@@ -430,12 +430,11 @@ def resolve_with_role_schemas(
     ValueError
         If *schemas* names a role the entry has no schema field for.
     """
-    from ..domains.resources.schema import _iter_schema_roles
     from ..resolver import Resolver
 
     resolver = resolver if resolver is not None else Resolver.from_active_config()
     entry = resolver.config.databases[resolved.name]
-    field_by_role = {role: name for name, role in _iter_schema_roles(type(entry))}
+    field_by_role = type(entry).schema_fields()
     unknown = sorted(role.name for role in schemas if role not in field_by_role)
     if unknown:
         raise ValueError(f"Role(s) {unknown} have no schema field on {type(entry).__name__}.")

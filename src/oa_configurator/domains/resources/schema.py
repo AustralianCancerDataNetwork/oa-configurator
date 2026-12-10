@@ -707,12 +707,15 @@ class DatabaseConfig[KindT: DatabaseKind](SecretSafeBaseModel, Sectioned):
         """
         return self.connection
 
+    @classmethod
+    def schema_fields(cls) -> dict[Role, str]:
+        """Name of the schema field of each role this entry class has."""
+        return {role: name for name, role in _iter_schema_roles(cls)}
+
     def _schema_for_role(self, role: Role) -> str | None:
         """Configured schema of *role*, None when it is not set."""
-        for field_name, field_role in _iter_schema_roles(type(self)):
-            if field_role == role:
-                return getattr(self, field_name)
-        return None
+        field_name = self.schema_fields().get(role)
+        return getattr(self, field_name) if field_name is not None else None
 
     def role_placements(self) -> dict[Role, tuple[str, str | None]]:
         """Connection name and effective configured schema of each role of this entry.
@@ -721,7 +724,7 @@ class DatabaseConfig[KindT: DatabaseKind](SecretSafeBaseModel, Sectioned):
         """
         return {
             role: (self.connection_name_for_role(role), self._schema_for_role(role))
-            for _, role in _iter_schema_roles(type(self))
+            for role in self.schema_fields()
         }
 
 
@@ -803,7 +806,7 @@ class CDMDatabaseConfig(DatabaseConfig[Literal[DatabaseKind.CDM]], Referenceable
         """Effective config-time schema value for role: the role's own
         Role-tagged field if explicitly set, else the field tagged Role.PRIMARY.
         """
-        field_by_role = {r: name for name, r in _iter_schema_roles(type(self))}
+        field_by_role = self.schema_fields()
         if role in field_by_role:
             value = getattr(self, field_by_role[role])
             if value is not None:

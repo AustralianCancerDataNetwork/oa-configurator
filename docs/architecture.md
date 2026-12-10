@@ -220,7 +220,7 @@ oa-configurator owns the guard, the bookkeeping table, and the CLI-level remedia
 
 ## Config-time validation { #entry-exclusivity }
 
-`StackConfig` validates at load time which entries may coexist. One function, `validate_stack` in `oa_configurator.stack_validation`, runs every rule in four layers and stops at the first violation. `Resolver.with_overrides` rebuilds a `StackConfig`, so overrides are checked the same way.
+`StackConfig` validates at load time which entries may coexist. One function, `validate_stack` in `oa_configurator.stack_validation`, runs every rule in four layers and reports every violation it finds in one error. A reference that does not resolve is reported alone, since the later rules read through references. `Resolver.with_overrides` rebuilds a `StackConfig`, so overrides are checked the same way.
 
 | Layer | What it decides |
 |-------|-----------------|

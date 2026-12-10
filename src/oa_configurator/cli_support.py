@@ -16,7 +16,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Annotated, Any, NoReturn
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from .issues import ConfigIssue, ConfigIssuesError, ConfigurationError, IssueCode, issue_context
 from .references import (
@@ -30,7 +30,7 @@ from .references import (
     unresolved_refs,
 )
 from .resolver import _check_missing_required, _flag_name, _is_flag_settable, _resolve_named_entry
-from .sensitive import MASK, is_sensitive
+from .sensitive import MASK, is_sensitive, sanitized_errors
 from .stack_config import StackConfig
 
 
@@ -219,6 +219,7 @@ def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None)
     """
     import typer
     from rich.console import Console
+    from rich.markup import escape
 
     from .loader import active_config_path
 
@@ -252,10 +253,11 @@ def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None)
     candidate_sections[section][name] = entry
     try:
         StackConfig(**candidate_sections, tools=config.tools, logging=config.logging)
-    except ValueError as exc:
-        err_console.print(
-            f"[red bold]Saving {name!r} would break an existing reference:[/red bold] {exc}"
-        )
+    except ValidationError as exc:
+        err_console.print(f"[red bold]Saving {name!r} would make the config invalid:[/red bold]")
+        for error in sanitized_errors(exc):
+            for problem in error["msg"].removeprefix("Value error, ").splitlines():
+                err_console.print(f"  - {escape(problem)}")
         raise typer.Exit(1)
 
     section_dict[name] = entry

@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.exc import ProgrammingError
 
 from oa_configurator import (
@@ -18,6 +19,7 @@ from oa_configurator import (
     SchemaClaim,
     SchemaRegistryAccessError,
     StackConfig,
+    role_of,
 )
 from oa_configurator.domains.resources import schema as schema_module
 from oa_configurator.domains.resources.schema import ResolvedConnection
@@ -187,3 +189,25 @@ class TestRegistryAccess:
                 [SchemaClaim(schema_tag="cdm", physical_schema="cdm_schema")],
                 database_config_name="my_cdm",
             )
+
+
+class TestRoleOf:
+    def test_each_engine_reports_the_role_it_was_built_for(self, tmp_path):
+        stack = StackConfig.for_session(
+            connections={
+                name: ConnectionConfig(dialect=Dialect.SQLITE, database_name=str(tmp_path / name))
+                for name in ("primary", "vocab")
+            },
+            databases={"cdm": CDMDatabaseConfig(connection="primary", vocab_connection="vocab")},
+        )
+        resolved = Resolver(stack).resolve_database("cdm")
+        assert isinstance(resolved, ResolvedCDMDatabase)
+
+        primary, vocab = resolved.create_engines(register_claims=False)
+
+        assert (role_of(primary), role_of(vocab)) == (Role.PRIMARY, Role.VOCAB)
+        primary.dispose()
+        vocab.dispose()
+
+    def test_a_bind_not_built_by_create_engine_has_no_role(self):
+        assert role_of(sa.create_engine("sqlite://")) is None

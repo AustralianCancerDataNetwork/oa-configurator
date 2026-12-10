@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from typer.testing import CliRunner
 
 from oa_configurator.config import OAConfiguratorConfig
+from oa_configurator.domains.resources.sql import Role
 from oa_configurator.migrations import (
     BASE,
     MigrationError,
@@ -835,6 +836,10 @@ class TestVersionTableName:
     def test_prefixes_a_slug_of_the_entry_name(self):
         assert version_table_name("pkg_version", "My Store") == "pkg_version_my_store"
 
+    def test_a_role_other_than_the_primary_gets_its_own_name(self):
+        assert version_table_name("pkg_version", "store", Role.PRIMARY) == "pkg_version_store"
+        assert version_table_name("pkg_version", "store", Role.VOCAB) == "pkg_version_store__vocab"
+
     def test_a_long_entry_name_is_shortened_within_the_identifier_limit(self):
         long_name = "store_" + "x" * 100
         name = version_table_name("pkg_version", long_name)
@@ -842,3 +847,5 @@ class TestVersionTableName:
         assert len(name) <= 63
         assert name != version_table_name("pkg_version", long_name + "y")
         assert name == version_table_name("pkg_version", long_name)
+        assert len(version_table_name("pkg_version", long_name, Role.VOCAB)) <= 63
+        assert name != version_table_name("pkg_version", long_name, Role.VOCAB)

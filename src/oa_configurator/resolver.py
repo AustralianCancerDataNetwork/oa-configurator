@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Literal, NoReturn, TypeVar, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
@@ -28,7 +27,6 @@ from .domains.resources.sql import (
     connection_key,
     host_is_resolvable,
     is_ephemeral_url,
-    requires_host,
 )
 from .domains.vector_stores.schema import ResolvedVectorStore, VectorStoreConfig
 from .issues import ConfigIssue, ConfigIssuesError, IssueCode, issue_context, issues_from_errors
@@ -333,18 +331,12 @@ def _find_production_collision(target: ConnectionConfig | URL, config: StackConf
     str or None
     """
 
-    def comparison_key(url: URL) -> str:
-        backend = url.get_backend_name()
-        if url.host is None and not requires_host(backend) and not is_ephemeral_url(url):
-            return f"{backend}:{Path(url.database or '').expanduser().resolve()}"
-        return connection_key(url)
-
     target_url = target._build_url_obj() if isinstance(target, ConnectionConfig) else target
     if target_url.host is not None and not host_is_resolvable(target_url.host):
         raise ValueError(
             f"Cannot verify production safety: host {target_url.host!r} does not resolve."
         )
-    target_key = comparison_key(target_url)
+    target_key = (target_url.get_backend_name(), connection_key(target_url))
     for conn_name, conn in config.connections.items():
         if conn.test_only or is_ephemeral_url(conn.safe_url()):
             continue
@@ -354,7 +346,7 @@ def _find_production_collision(target: ConnectionConfig | URL, config: StackConf
                 f"Cannot verify production safety: host {candidate_url.host!r} for "
                 f"non-test connection {conn_name!r} does not resolve."
             )
-        if comparison_key(candidate_url) == target_key:
+        if (candidate_url.get_backend_name(), connection_key(candidate_url)) == target_key:
             return conn_name
     return None
 

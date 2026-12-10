@@ -1694,7 +1694,7 @@ class TestClone:
         assert result.exit_code == 1
         output = " ".join(result.output.split())
         assert "would be invalid" in output
-        assert "same physical connection" in output
+        assert "cannot share a schema" in output
         assert isolated_config.read_bytes() == before
 
     def test_clone_to_a_missing_connection_names_the_remedy(self, isolated_config):

@@ -1697,6 +1697,20 @@ class TestClone:
         assert "cannot share a schema" in output
         assert isolated_config.read_bytes() == before
 
+    def test_add_rejected_by_validation_lists_the_problem_and_writes_nothing(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack())
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(
+            cli.app, ["databases", "add", "cdm", "cdm_bad", "--connection", "c1"]
+        )
+
+        assert result.exit_code == 1
+        output = " ".join(result.output.split())
+        assert "would make the config invalid" in output
+        assert "cannot share a schema" in output
+        assert isolated_config.read_bytes() == before
+
     def test_clone_to_a_missing_connection_names_the_remedy(self, isolated_config):
         _seed(isolated_config, _two_connection_stack())
         before = isolated_config.read_bytes()

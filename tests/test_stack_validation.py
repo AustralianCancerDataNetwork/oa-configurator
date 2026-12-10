@@ -346,6 +346,40 @@ class TestRejectedTopologies:
             )
 
 
+class TestEveryViolationIsListed:
+    def test_independent_violations_are_reported_together(self, tmp_path):
+        with pytest.raises(ValueError) as error:
+            build(
+                {"c": connection("postgresql", tmp_path)},
+                {
+                    "cdm": CDMDatabaseConfig(connection="c", cdm_schema="shared"),
+                    "other": GenericDatabaseConfig(connection="c", schema_name="shared"),
+                    "padded": GenericDatabaseConfig(connection="c", schema_name=" x "),
+                },
+                vector_stores={
+                    "vs_a": VectorStoreConfig(backend_type="pgvector", database="other"),
+                    "vs_b": VectorStoreConfig(backend_type="pgvector", database="other"),
+                },
+            )
+        lines = str(error.value).splitlines()
+        assert any("cannot share a schema" in line for line in lines)
+        assert any("leading/trailing whitespace" in line for line in lines)
+        assert any("same database entry" in line for line in lines)
+
+    def test_a_dangling_reference_is_reported_alone(self, tmp_path):
+        with pytest.raises(ValueError) as error:
+            build(
+                {"c": connection("postgresql", tmp_path)},
+                {
+                    "cdm": CDMDatabaseConfig(connection="missing", cdm_schema="shared"),
+                    "other": GenericDatabaseConfig(connection="c", schema_name="shared"),
+                },
+            )
+        message = str(error.value)
+        assert "unknown connection 'missing'" in message
+        assert "cannot share a schema" not in message
+
+
 class TestAllowedThroughOverrides:
     def test_an_override_is_validated_like_the_config_it_extends(self, tmp_path):
         base = build(

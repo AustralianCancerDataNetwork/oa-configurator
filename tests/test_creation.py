@@ -297,6 +297,18 @@ def test_create_db_leaves_a_recorded_revision_alone(tmp_path):
     engine.dispose()
 
 
+def test_create_db_does_not_stamp_a_database_that_already_held_tables(tmp_path):
+    resolved = _resolved(tmp_path, split=False)
+    spec = _spec(tmp_path)
+    create_db(resolved, _metadata())
+
+    create_db(resolved, _metadata(), migrations=[spec])
+
+    engine = _database(resolved)
+    assert current_revision(spec, engine) is None
+    engine.dispose()
+
+
 def test_create_db_without_specs_records_nothing(tmp_path):
     resolved = _resolved(tmp_path, split=False)
     spec = _spec(tmp_path)

@@ -148,9 +148,12 @@ def create_db(
         version table in. Ignored when *bindable* is given, which must claim
         them already. The claims belong to the package that calls this function.
     migrations : Iterable[MigrationSpec], optional
-        Specs that version the databases created here. Each database that
-        records no revision for a spec is stamped at its head, since it was just
-        created at the current layout.
+        Specs that version the databases created here. A database that held
+        none of the metadata's tables beforehand and records no revision for a
+        spec is stamped at its head, since it was created at the current layout.
+        A database that already held any of the tables is left as it is, because
+        its tables may predate the current layout. It reports no recorded
+        revision until it is upgraded or stamped.
 
     Raises
     ------
@@ -238,7 +241,16 @@ def create_db(
                         "aren't claimed on this connection. Add them to your own "
                         "create_engines(schema_claims=[...]) call."
                     )
+                inspector = sa.inspect(connection)
+                created_from_nothing = not any(
+                    inspector.has_table(
+                        table.name, schema=physical_schema_of(connection, schema_tag=table.schema)
+                    )
+                    for table in tables
+                )
                 create_tables(connection, tables, resolved=resolved)
+            if not created_from_nothing:
+                continue
             for spec in specs:
                 if current_revision(spec, bind) is None:
                     stamp(spec, bind, HEAD)

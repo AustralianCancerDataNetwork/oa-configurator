@@ -255,10 +255,10 @@ class PackageConfigBase(SecretSafeBaseModel):
 
     @staticmethod
     def _aliases(info: FieldInfo) -> tuple[str, ...]:
-        """Return the stored keys a field's aliases read from, in reading order.
+        """Return the flat stored keys a field's aliases read from, in reading order.
 
-        These are each choice of a ``validation_alias`` and the ``alias``. An
-        ``AliasPath`` contributes its first key.
+        These are each string choice of a ``validation_alias`` and the
+        ``alias``.
         """
         validation_alias = info.validation_alias
         choices = (
@@ -266,38 +266,54 @@ class PackageConfigBase(SecretSafeBaseModel):
             if isinstance(validation_alias, AliasChoices)
             else [validation_alias]
         )
-        keys: list[str] = []
-        for choice in (*choices, info.alias):
-            key = choice.path[0] if isinstance(choice, AliasPath) else choice
-            if isinstance(key, str) and key not in keys:
-                keys.append(key)
-        return tuple(keys)
+        keys = [choice for choice in (*choices, info.alias) if isinstance(choice, str)]
+        return tuple(dict.fromkeys(keys))
+
+    @staticmethod
+    def _path_roots(info: FieldInfo) -> tuple[str, ...]:
+        """Return the stored keys holding a nested value a field reads through an ``AliasPath``."""
+        validation_alias = info.validation_alias
+        choices = (
+            validation_alias.choices
+            if isinstance(validation_alias, AliasChoices)
+            else [validation_alias]
+        )
+        roots = [
+            choice.path[0]
+            for choice in choices
+            if isinstance(choice, AliasPath) and isinstance(choice.path[0], str)
+        ]
+        return tuple(dict.fromkeys(roots))
+
+    @classmethod
+    def _reads_name(cls, name: str, info: FieldInfo) -> bool:
+        """Return whether the model reads the field *name* as a stored key."""
+        config = cls.model_config
+        return (
+            (info.alias is None and info.validation_alias is None)
+            or name in cls._aliases(info)
+            or bool(config.get("validate_by_name") or config.get("populate_by_name"))
+        )
 
     @classmethod
     def _accepted_names(cls, name: str, info: FieldInfo) -> tuple[str, ...]:
-        """Return the stored keys the field *name* is read from, in reading order.
-
-        These are the field's aliases followed by the field name.
-        """
+        """Return the flat stored keys the model reads the field *name* from, in reading order."""
         aliases = cls._aliases(info)
-        return aliases if name in aliases else (*aliases, name)
+        if name in aliases or not cls._reads_name(name, info):
+            return aliases
+        return (*aliases, name)
 
     @classmethod
-    def _stored_key(cls, name: str, info: FieldInfo) -> str:
-        """Return the key the field *name* is stored under.
+    def _stored_key(cls, name: str, info: FieldInfo) -> str | None:
+        """Return the key the field *name* is stored under, or ``None`` if it has no flat key.
 
-        This is the field name where the model reads it, and the first alias
+        This is the field name where the model reads it and the first alias
         otherwise, so a saved section always validates back to the same value.
         """
-        aliases = cls._aliases(info)
-        config = cls.model_config
-        reads_name = (
-            not aliases
-            or name in aliases
-            or config.get("validate_by_name")
-            or config.get("populate_by_name")
-        )
-        return name if reads_name else aliases[0]
+        accepted = cls._accepted_names(name, info)
+        if not accepted:
+            return None
+        return name if name in accepted else accepted[0]
 
     @classmethod
     def unknown_keys(cls, config: StackConfig) -> tuple[str, ...]:
@@ -306,18 +322,23 @@ class PackageConfigBase(SecretSafeBaseModel):
         known = {
             key
             for name, info in cls.model_fields.items()
-            for key in cls._accepted_names(name, info)
+            for key in (*cls._accepted_names(name, info), *cls._path_roots(info))
         }
         return tuple(sorted(set(section) - known))
 
     @classmethod
     def _stored_form(cls, values: Mapping[str, Any]) -> dict[str, Any]:
-        """Return *values*, keyed by field name, keyed by the names they are stored under."""
+        """Return *values*, keyed by field name, keyed by the names they are stored under.
+
+        A field without a flat stored key is left out.
+        """
         fields = cls.model_fields
-        return {
-            cls._stored_key(name, fields[name]) if name in fields else name: value
-            for name, value in values.items()
-        }
+        stored: dict[str, Any] = {}
+        for name, value in values.items():
+            key = cls._stored_key(name, fields[name]) if name in fields else name
+            if key is not None:
+                stored[key] = value
+        return stored
 
     @classmethod
     def commit_section(cls, config: StackConfig, values: Mapping[str, Any]) -> Self:
@@ -325,14 +346,19 @@ class PackageConfigBase(SecretSafeBaseModel):
 
         Known fields are replaced by the normalized explicit values, stored
         under the name the model reads them from. Keys the class does not
-        declare are carried over unchanged. *config* is modified in place.
+        declare and nested values read through an ``AliasPath`` are carried
+        over unchanged. *config* is modified in place.
         """
         section = config.tools.get(cls.tool_name, {})
-        unknown = {key: section[key] for key in cls.unknown_keys(config)}
-        config.tools[cls.tool_name] = {**unknown, **cls._stored_form(values)}
+        carried_keys = {
+            *cls.unknown_keys(config),
+            *(root for info in cls.model_fields.values() for root in cls._path_roots(info)),
+        }
+        carried = {key: section[key] for key in carried_keys if key in section}
+        config.tools[cls.tool_name] = {**carried, **cls._stored_form(values)}
         validated = cls.validate_candidate(config)
         config.tools[cls.tool_name] = {
-            **unknown,
+            **carried,
             **cls._stored_form(validated.to_explicit_dict()),
         }
         return validated

@@ -6,7 +6,7 @@ from typing import ClassVar
 
 import pytest
 import typer
-from pydantic import AliasChoices, ConfigDict, Field
+from pydantic import AliasChoices, AliasPath, ConfigDict, Field
 
 from oa_configurator import (
     PackageConfigBase,
@@ -217,6 +217,11 @@ class AliasedByNameConfig(PackageConfigBase):
     batch_size: int = Field(10, alias="batch")
 
 
+class AliasedPathConfig(PackageConfigBase):
+    tool_name: ClassVar[str] = "aliased_path_tool"
+    batch_size: int = Field(10, validation_alias=AliasPath("options", "batch"))
+
+
 class TestAliases:
     """A key a field accepts through an alias is known, read and kept."""
 
@@ -256,3 +261,17 @@ class TestAliases:
         planned = plan_configure(AliasedConfig, config, {})
         assert planned.tools["aliased_tool"] == {"workers": 4}
         assert AliasedConfig.validate_candidate(planned).workers == 4
+
+    def test_a_field_name_the_model_does_not_read_is_unknown(self):
+        config = self._stack(AliasedConfig, batch_size=99)
+        assert AliasedConfig.unknown_keys(config) == ("batch_size",)
+        assert plan_configure(AliasedConfig, config, {}).tools["aliased_tool"] == {"batch_size": 99}
+
+    def test_a_nested_alias_path_is_kept_untouched_and_not_pruned(self):
+        options = {"batch": 5, "other": 1}
+        config = self._stack(AliasedPathConfig, options=options)
+        assert AliasedPathConfig.unknown_keys(config) == ()
+        assert prune_unknown_keys(config, [AliasedPathConfig]).removed == {}
+        planned = plan_configure(AliasedPathConfig, config, {})
+        assert planned.tools["aliased_path_tool"] == {"options": options}
+        assert AliasedPathConfig.validate_candidate(planned).batch_size == 5

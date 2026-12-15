@@ -44,14 +44,15 @@ def _resolved(tmp_path, *, split: bool):
     return resolver.resolve_database("test_cdm")
 
 
-def _engine():
-    return sa.create_engine(
-        "sqlite://",
-        execution_options={"schema_translate_map": {"primary": None, "vocab": None}},
+@pytest.fixture
+def engine(sqlite_db):
+    return sqlite_db.committing_engine.execution_options(
+        schema_translate_map={"primary": None, "vocab": None}
     )
 
 
-def test_create_tables_colocated(tmp_path):
+@pytest.mark.sqlite
+def test_create_tables_colocated(tmp_path, engine):
     resolved = _resolved(tmp_path, split=False)
     metadata = sa.MetaData()
     primary = sa.Table(
@@ -60,17 +61,15 @@ def test_create_tables_colocated(tmp_path):
     vocab = sa.Table(
         "vocab_table", metadata, sa.Column("id", sa.Integer, primary_key=True), schema="vocab"
     )
-    engine = _engine()
-
     with engine.begin() as connection:
         create_tables(connection, [primary, vocab], resolved=resolved)
 
     assert sa.inspect(engine).has_table("primary_table")
     assert sa.inspect(engine).has_table("vocab_table")
-    engine.dispose()
 
 
-def test_create_tables_split_drops_cross_database_fk_and_keeps_local_fk(tmp_path):
+@pytest.mark.sqlite
+def test_create_tables_split_drops_cross_database_fk_and_keeps_local_fk(tmp_path, engine):
     resolved = _resolved(tmp_path, split=True)
     metadata = sa.MetaData()
     parent = sa.Table(
@@ -84,17 +83,15 @@ def test_create_tables_split_drops_cross_database_fk_and_keeps_local_fk(tmp_path
         sa.Column("remote_id", sa.Integer, sa.ForeignKey("vocab.remote.id")),
         schema="primary",
     )
-    engine = _engine()
-
     with engine.begin() as connection:
         create_tables(connection, [parent, child], resolved=resolved)
 
     foreign_keys = sa.inspect(engine).get_foreign_keys("child")
     assert [fk["referred_table"] for fk in foreign_keys] == ["parent"]
-    engine.dispose()
 
 
-def test_create_tables_crossing_subset_resolves_local_fk_to_existing_table(tmp_path):
+@pytest.mark.sqlite
+def test_create_tables_crossing_subset_resolves_local_fk_to_existing_table(tmp_path, engine):
     resolved = _resolved(tmp_path, split=True)
     metadata = sa.MetaData()
     parent = sa.Table(
@@ -111,8 +108,6 @@ def test_create_tables_crossing_subset_resolves_local_fk_to_existing_table(tmp_p
         sa.Column("remote_id", sa.Integer, sa.ForeignKey("vocab.remote_parent.id")),
         schema="primary",
     )
-    engine = _engine()
-
     with engine.begin() as connection:
         parent.create(connection)
         create_tables(connection, [child], resolved=resolved)
@@ -121,26 +116,23 @@ def test_create_tables_crossing_subset_resolves_local_fk_to_existing_table(tmp_p
     assert [
         fk["referred_table"] for fk in sa.inspect(engine).get_foreign_keys("crossing_child")
     ] == ["local_parent"]
-    engine.dispose()
 
 
-def test_create_tables_rejects_multiple_database_transactions(tmp_path):
+@pytest.mark.sqlite
+def test_create_tables_rejects_multiple_database_transactions(tmp_path, engine):
     resolved = _resolved(tmp_path, split=True)
     metadata = sa.MetaData()
     primary = sa.Table("primary_table", metadata, sa.Column("id", sa.Integer), schema="primary")
     vocab = sa.Table("vocab_table", metadata, sa.Column("id", sa.Integer), schema="vocab")
-    engine = _engine()
-
     with (
         engine.begin() as connection,
         pytest.raises(ValueError, match="share one database transaction"),
     ):
         create_tables(connection, [primary, vocab], resolved=resolved)
 
-    engine.dispose()
 
-
-def test_create_tables_crossing_path_accepts_non_base_metadata(tmp_path):
+@pytest.mark.sqlite
+def test_create_tables_crossing_path_accepts_non_base_metadata(tmp_path, engine):
     resolved = _resolved(tmp_path, split=True)
     metadata = sa.MetaData()
     external = sa.Table(
@@ -150,31 +142,24 @@ def test_create_tables_crossing_path_accepts_non_base_metadata(tmp_path):
         sa.Column("remote_id", sa.Integer, sa.ForeignKey("vocab.remote.id")),
         schema="primary",
     )
-    engine = _engine()
-
     with engine.begin() as connection:
         create_tables(connection, [external], resolved=resolved)
 
     assert sa.inspect(engine).has_table("external_table")
     assert sa.inspect(engine).get_foreign_keys("external_table") == []
-    engine.dispose()
 
 
-def test_create_db_rejects_one_bind_for_split_database(tmp_path):
+@pytest.mark.sqlite
+def test_create_db_rejects_one_bind_for_split_database(tmp_path, engine):
     resolved = _resolved(tmp_path, split=True)
-    engine = _engine()
-
     with pytest.raises(ValueError, match="one bind cannot host both databases"):
         create_db(resolved, sa.MetaData(), bindable=engine)
 
-    engine.dispose()
 
-
-def test_create_db_requires_a_resolved_database():
-    engine = _engine()
+@pytest.mark.sqlite
+def test_create_db_requires_a_resolved_database(engine):
     with pytest.raises(TypeError, match="requires a ResolvedDatabase"):
         create_db(engine, sa.MetaData())
-    engine.dispose()
 
 
 def test_create_db_rejects_an_untagged_table(tmp_path):
@@ -187,7 +172,6 @@ def test_create_db_rejects_an_untagged_table(tmp_path):
 
 
 @pytest.mark.duckdb
-@pytest.mark.db_dialect
 def test_create_tables_resolves_a_schema_claims_only_tag_on_duckdb():
     """A tag claimed only via create_engine(schema_claims=[...]), not present in
     resolved's own config, must still resolve inside foreign_key_can_span()
@@ -321,7 +305,6 @@ def test_create_db_without_specs_records_nothing(tmp_path):
 
 
 @pytest.mark.duckdb
-@pytest.mark.db_dialect
 def test_create_db_claims_the_schema_a_spec_keeps_its_version_in(tmp_path):
     stack = StackConfig.for_session(
         connections={

@@ -210,4 +210,4 @@ class TestRoleOf:
         vocab.dispose()
 
     def test_a_bind_not_built_by_create_engine_has_no_role(self):
-        assert role_of(sa.create_engine("sqlite://")) is None
+        assert role_of(sa.create_engine("sqlite://")) is None  # noqa: TID251 - a bare engine is the point

@@ -664,19 +664,20 @@ class TestScaffold:
 
 
 @pytest.fixture
-def cli(tmp_path):
+def cli(sqlite_db):
     """Build the command line for a spec over a SQLite file, returning it with an engine on that file."""
 
     def build(spec: MigrationSpec, **options) -> tuple[typer.Typer, sa.Engine]:
-        url = f"sqlite:///{tmp_path / 'cli.db'}"
+        engine = sqlite_db.committing_engine
         app = build_migration_app(
-            spec, open_engine=lambda: sa.create_engine(url), command="toy migrate", **options
+            spec, open_engine=lambda: engine, command="toy migrate", **options
         )
-        return app, sa.create_engine(url)
+        return app, engine
 
     return build
 
 
+@pytest.mark.sqlite
 class TestCli:
     def run(self, app, *args, **kwargs):
         return CliRunner().invoke(app, list(args), **kwargs)

@@ -6,7 +6,7 @@ from typing import Annotated
 
 import typer
 
-from ...cli_support import _add_entry, _list_entries
+from ...cli_support import _add_entry, _list_entries, _register_clone, _register_delete
 from .schema import ModelConfig, ProviderConfig
 
 providers_app = typer.Typer(
@@ -40,13 +40,13 @@ def providers_add(
         for k, v in {"provider": provider, "base_url": base_url, "api_key": api_key}.items()
         if v is not None
     } or None
-    _add_entry(ProviderConfig, "providers", name, flags)
+    _add_entry(ProviderConfig, name, flags)
 
 
 @providers_app.command("list")
 def providers_list() -> None:
     """List configured provider entries."""
-    _list_entries(ProviderConfig, "providers")
+    _list_entries(ProviderConfig)
 
 
 @models_app.command("add")
@@ -96,10 +96,26 @@ def models_add(
         }.items()
         if v is not None
     } or None
-    _add_entry(ModelConfig, "models", name, flags)
+    _add_entry(ModelConfig, name, flags)
 
 
 @models_app.command("list")
 def models_list() -> None:
     """List configured model entries."""
-    _list_entries(ModelConfig, "models")
+    _list_entries(ModelConfig)
+
+
+_register_clone(
+    providers_app,
+    ProviderConfig,
+    help=r"Copy a \[providers] entry under a new name. Flags change the copy; without flags every field is prompted.",
+)
+_register_delete(
+    providers_app, ProviderConfig, help=r"Delete a \[providers] entry that nothing references."
+)
+_register_clone(
+    models_app,
+    ModelConfig,
+    help=r"Copy a \[models] entry under a new name. Flags change the copy; without flags every field is prompted.",
+)
+_register_delete(models_app, ModelConfig, help=r"Delete a \[models] entry that nothing references.")

@@ -6,7 +6,7 @@ from typing import Annotated
 
 import typer
 
-from ...cli_support import _add_entry, _list_entries
+from ...cli_support import _add_entry, _list_entries, _register_clone, _register_delete
 from .schema import VectorStoreConfig
 
 vector_stores_app = typer.Typer(
@@ -39,10 +39,22 @@ def vector_stores_add(
         }.items()
         if v is not None
     } or None
-    _add_entry(VectorStoreConfig, "vector_stores", name, flags)
+    _add_entry(VectorStoreConfig, name, flags)
 
 
 @vector_stores_app.command("list")
 def vector_stores_list() -> None:
     """List configured vector store entries."""
-    _list_entries(VectorStoreConfig, "vector_stores")
+    _list_entries(VectorStoreConfig)
+
+
+_register_clone(
+    vector_stores_app,
+    VectorStoreConfig,
+    help=r"Copy a \[vector_stores] entry under a new name. Flags change the copy; without flags every field is prompted.",
+)
+_register_delete(
+    vector_stores_app,
+    VectorStoreConfig,
+    help=r"Delete a \[vector_stores] entry that nothing references.",
+)

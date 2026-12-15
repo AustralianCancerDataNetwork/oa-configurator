@@ -50,6 +50,7 @@ from .domains.resources.sql import (
     requires_host,
     schema_if_supported,
     supports_schemas,
+    table_of,
 )
 from .domains.vector_stores.schema import ResolvedVectorStore, VectorStoreConfig
 from .io import ConfigSaveError, StaleConfigRevisionError, save_stack_config, write_env_file
@@ -73,18 +74,25 @@ from .package_base import (
     StackConfigInvalidError,
     plan_configure,
 )
-from .refs import (
+from .references import (
+    DiscoveryProblem,
+    Reference,
+    Referenceable,
+    ReferenceReport,
     RefTo,
-    is_sensitive,
-    safe_endpoint,
-)
-from .resolver import ResolvedToolConfig, Resolver
-from .stack_config import (
-    StackConfig,
     UnknownRefTarget,
+    clone_entry,
+    delete_entry,
+    find_references,
     mismatched_kind_refs,
+    references_to,
+    remove_tool_section,
+    rename_entry,
     unresolved_refs,
 )
+from .resolver import ResolvedToolConfig, Resolver
+from .sensitive import Secret, Sensitive, is_sensitive, safe_endpoint
+from .stack_config import StackConfig
 
 __all__ = [
     "DEFAULT_CONFIG_PATH",
@@ -100,6 +108,7 @@ __all__ = [
     "ConnectionConfig",
     "CrossDatabaseStatementError",
     "Dialect",
+    "DiscoveryProblem",
     "GenericDatabaseConfig",
     "IssueCode",
     "LoggingConfig",
@@ -108,6 +117,9 @@ __all__ = [
     "PackageConfigInvalidError",
     "ProviderConfig",
     "RefTo",
+    "Reference",
+    "ReferenceReport",
+    "Referenceable",
     "ResolvedCDMDatabase",
     "ResolvedConnection",
     "ResolvedDatabase",
@@ -121,6 +133,8 @@ __all__ = [
     "SchemaDriftError",
     "SchemaOwnershipError",
     "SchemaRegistryOutdatedError",
+    "Secret",
+    "Sensitive",
     "SensitiveValueLeak",
     "Severity",
     "StackConfig",
@@ -134,11 +148,14 @@ __all__ = [
     "assert_no_sensitive_values_leak",
     "autocommit_connection",
     "claimed_schema_tags",
+    "clone_entry",
     "configure_logging",
     "connection_key",
     "database_config_name_of",
     "declared_schema_tags",
+    "delete_entry",
     "ensure_schema",
+    "find_references",
     "find_table_in_other_schemas",
     "get_logger",
     "guard_schema_provenance_for",
@@ -152,8 +169,11 @@ __all__ = [
     "physical_schema_of",
     "plan_configure",
     "qualified",
+    "references_to",
     "referred_schema_tag",
     "reject_claimed_tags",
+    "remove_tool_section",
+    "rename_entry",
     "requires_host",
     "safe_endpoint",
     "save_stack_config",
@@ -161,6 +181,7 @@ __all__ = [
     "stack_config_revision",
     "statement_schema_tags",
     "supports_schemas",
+    "table_of",
     "unenforced_foreign_keys",
     "unresolved_refs",
     "without_cross_engine_foreign_keys",

@@ -189,6 +189,32 @@ class TestForeignKeyDerivation:
         assert ddl.count("CONSTRAINT plain_kind") == 1
         assert copied.columns["variant"].type is table.columns["variant"].type
 
+    def test_a_column_whose_key_differs_from_its_name_keeps_its_type(self, compile_split_cdm):
+        variant = sa.Integer().with_variant(sa.BigInteger(), "duckdb")
+        table = sa.Table(
+            "keyed",
+            sa.MetaData(),
+            sa.Column("id", sa.Integer, primary_key=True),
+            sa.Column("source_name", variant, key="name"),
+        )
+        (copied,) = without_cross_engine_foreign_keys((table,), resolved=compile_split_cdm)
+        assert copied.columns["name"].type is variant
+
+    def test_an_untyped_foreign_key_to_another_metadata_resolves_on_the_copy(
+        self, compile_split_cdm
+    ):
+        parent = sa.Table("parent", sa.MetaData(), sa.Column("id", sa.Integer, primary_key=True))
+        child = sa.Table(
+            "child",
+            sa.MetaData(),
+            sa.Column("id", sa.Integer, primary_key=True),
+            sa.Column("parent_id", sa.ForeignKey("parent.id")),
+        )
+        assert isinstance(child.columns["parent_id"].type, sa.types.NullType)
+        _, copied = without_cross_engine_foreign_keys((parent, child), resolved=compile_split_cdm)
+        assert isinstance(copied.columns["parent_id"].type, sa.Integer)
+        assert "parent_id INTEGER" in str(CreateTable(copied).compile(dialect=postgresql.dialect()))
+
     def test_the_original_table_is_never_mutated(self, compile_split_cdm):
         _, _, _, cond = _cdm_tables()
         before = str(CreateTable(cond).compile(dialect=postgresql.dialect()))

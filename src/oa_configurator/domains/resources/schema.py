@@ -457,14 +457,18 @@ def without_cross_engine_foreign_keys(
     ``with_variant()`` overrides and regenerates type-bound constraints (for
     example an Enum CHECK) only from the rebuilt type. Each copy therefore gets
     the original column types back and has its type-bound constraints replaced
-    by the original's, so both sets are identical.
+    by the original's, so both sets are identical. A column whose original type
+    is still unresolved, a foreign key to a table in another MetaData, keeps the
+    type its copy resolved against the copied target.
     """
     target = sa.MetaData()
     tables = list(tables)
     copies = [table.to_metadata(target) for table in tables]
     for original, copied in zip(tables, copies):
         for column in copied.columns:
-            column.type = original.columns[column.name].type
+            original_type = original.columns[column.key].type
+            if not isinstance(original_type, sa.types.NullType):
+                column.type = original_type
         for constraint in tuple(copied.constraints):
             if constraint._type_bound:
                 copied.constraints.discard(constraint)

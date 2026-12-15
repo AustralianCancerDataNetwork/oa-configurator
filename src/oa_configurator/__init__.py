@@ -37,6 +37,7 @@ from .domains.resources.schema_registry import (
     physical_schema_of,
 )
 from .domains.resources.sql import (
+    UNRECOGNIZED_TYPE,
     Dialect,
     autocommit_connection,
     connection_key,
@@ -89,6 +90,7 @@ __all__ = [
     "DEFAULT_CONFIG_PATH",
     "SCHEMA_REGISTRY_SCHEMA",
     "SCHEMA_TRANSLATE_MAP_KEY",
+    "UNRECOGNIZED_TYPE",
     "Bindable",
     "CDMDatabaseConfig",
     "ConfigIssue",

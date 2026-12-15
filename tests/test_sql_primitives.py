@@ -27,6 +27,7 @@ from sqlalchemy.exc import CompileError, InvalidRequestError, SQLAlchemyError
 from sqlalchemy.schema import AddConstraint, CreateIndex, CreateTable, DropConstraint
 
 from oa_configurator import (
+    UNRECOGNIZED_TYPE,
     Dialect,
     ResolvedCDMDatabase,
     Role,
@@ -352,9 +353,25 @@ class TestDuckDBSemanticGuardrails:
             assert connection.scalar(sa.select(table.c.value)) == value
 
 
-def _round_trip_types() -> dict[str, sa.types.TypeEngine]:
-    """Common column types whose declared and reflected forms must compare equal."""
+def _round_trip_types(dialect_name: str) -> dict[str, sa.types.TypeEngine]:
+    """Column types whose declared and reflected forms must compare equal on a dialect.
+
+    DuckDB refuses a bare Numeric() at compile time, so the unsized forms are
+    declared only where they are accepted.
+    """
+    unsized = (
+        {"numeric_unsized": sa.Numeric(), "decimal_unsized": sa.DECIMAL()}
+        if dialect_name != "duckdb"
+        else {}
+    )
     return {
+        **unsized,
+        "numeric_10": sa.Numeric(10),
+        "decimal_10": sa.DECIMAL(10),
+        "decimal_10_2": sa.DECIMAL(10, 2),
+        "char_unsized": sa.CHAR(),
+        "nchar_unsized": sa.NCHAR(),
+        "nchar_3": sa.NCHAR(3),
         "integer": sa.Integer(),
         "biginteger": sa.BigInteger(),
         "smallinteger": sa.SmallInteger(),
@@ -387,7 +404,7 @@ def _assert_declared_matches_reflected(engine: sa.Engine) -> None:
     table = sa.Table(
         "normalized_type_round_trip",
         metadata,
-        *[sa.Column(name, type_) for name, type_ in _round_trip_types().items()],
+        *[sa.Column(name, type_) for name, type_ in _round_trip_types(engine.dialect.name).items()],
     )
     metadata.create_all(engine)
     try:
@@ -420,6 +437,18 @@ class TestNormalizedType:
             ("postgresql", sa.Float(53), "doubleprecision"),
             ("postgresql", sa.String(20), "varchar(20)"),
             ("postgresql", sa.CHAR(5), "char(5)"),
+            ("postgresql", sa.Numeric(10), "numeric(10,0)"),
+            ("postgresql", sa.DECIMAL(), "numeric"),
+            ("postgresql", sa.DECIMAL(10), "numeric(10,0)"),
+            ("postgresql", sa.DECIMAL(10, 2), "numeric(10,2)"),
+            ("postgresql", sa.CHAR(), "char(1)"),
+            ("postgresql", sa.NCHAR(), "char(1)"),
+            ("postgresql", sa.NCHAR(3), "char(3)"),
+            ("duckdb", sa.Numeric(10), "numeric(10,0)"),
+            ("duckdb", sa.DECIMAL(10), "numeric(10,0)"),
+            ("duckdb", sa.DECIMAL(10, 2), "numeric(10,2)"),
+            ("duckdb", sa.NCHAR(3), "varchar"),
+            ("duckdb", sa.NVARCHAR(4), "varchar"),
             ("sqlite", sa.Float(), "float"),
             ("sqlite", sa.String(20), "varchar(20)"),
         ],
@@ -427,6 +456,11 @@ class TestNormalizedType:
     def test_declared_type_folds_to_reflected_form(self, dialect_name, declared, expected):
         dialect = registry.load(dialect_name)()
         assert normalized_type(declared, dialect) == expected
+
+    @pytest.mark.parametrize("dialect_name", ["postgresql", "sqlite", "duckdb"])
+    def test_unrecognized_reflected_type_returns_the_sentinel(self, dialect_name):
+        dialect = registry.load(dialect_name)()
+        assert normalized_type(sa.types.NullType(), dialect) == UNRECOGNIZED_TYPE
 
     def test_declared_and_reflected_types_match_on_sqlite(self):
         _assert_declared_matches_reflected(sa.create_engine("sqlite://"))
@@ -440,6 +474,25 @@ class TestNormalizedType:
     @pytest.mark.db_dialect
     def test_declared_and_reflected_types_match_on_postgresql(self, pg_db):
         _assert_declared_matches_reflected(pg_db.committing_engine)
+
+    @pytest.mark.postgresql
+    @pytest.mark.db_dialect
+    def test_reflected_type_unknown_to_sqlalchemy_is_unrecognized(self, pg_db):
+        """A column of a database type SQLAlchemy does not know reflects as NullType."""
+        engine = pg_db.committing_engine
+        with engine.begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE normalized_type_unknown (a point, b integer)")
+        try:
+            with pytest.warns(sa.exc.SAWarning, match="Did not recognize type"):
+                columns = {
+                    column["name"]: column["type"]
+                    for column in sa.inspect(engine).get_columns("normalized_type_unknown")
+                }
+            assert normalized_type(columns["a"], engine.dialect) == UNRECOGNIZED_TYPE
+            assert normalized_type(columns["b"], engine.dialect) == "integer"
+        finally:
+            with engine.begin() as connection:
+                connection.exec_driver_sql("DROP TABLE normalized_type_unknown")
 
 
 class TestConnectionKey:

@@ -16,13 +16,15 @@ from alembic.util.exc import CommandError
 from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
-from ..domains.resources.sql import Bindable, open_connection
+from ..domains.resources.schema_registry import is_insufficient_privilege
+from ..domains.resources.sql import Bindable, _as_bind, open_connection
 from .errors import MigrationError, SchemaRevisionError
-from .spec import MigrationSpec
+from .spec import MigrationSpec, SpecAtSchema
 
 __all__ = [
     "BASE",
     "HEAD",
+    "IsNew",
     "Revision",
     "RevisionState",
     "RevisionStatus",
@@ -43,6 +45,7 @@ __all__ = [
 ]
 
 HEAD = "head"
+HOSTED_TAGS = "hosted_tags"
 BASE = "base"
 _ENV_DIR = Path(__file__).parent / "alembic_env"
 _ID_WIDTH = 4
@@ -115,17 +118,18 @@ def _ids(spec: MigrationSpec) -> list[str]:
     return [revision.revision for revision in history(spec)]
 
 
-def current_revision(spec: MigrationSpec, bind: Bindable) -> str | None:
-    """Revision recorded in the database, or ``None`` when it records none.
+def current_revision(spec_at_schema: SpecAtSchema, bind: Bindable) -> str | None:
+    """Revision recorded in one schema, or ``None`` when it records none.
 
     Parameters
     ----------
-    spec : MigrationSpec
+    spec_at_schema : SpecAtSchema
+        The spec at the schema to read, see :meth:`MigrationSpec.at_each_schema`.
     bind : Engine, Connection or Session
     """
     options = {
-        "version_table": spec.table_name(bind),
-        "version_table_schema": spec.version_table_schema(bind),
+        "version_table": spec_at_schema.spec.version_table,
+        "version_table_schema": spec_at_schema.schema,
     }
     with open_connection(bind) as connection:
         return MigrationContext.configure(connection, opts=options).get_current_revision()
@@ -154,8 +158,10 @@ def _recorded_position(spec: MigrationSpec, current: str | None) -> int:
     return _position(spec, current)
 
 
-def pending(spec: MigrationSpec, bind: Bindable, target: str = HEAD) -> tuple[Revision, ...]:
-    """Revisions an upgrade to *target* would apply, oldest first.
+def pending(
+    spec_at_schema: SpecAtSchema, bind: Bindable, target: str = HEAD
+) -> tuple[Revision, ...]:
+    """Revisions an upgrade of one schema to *target* would apply, oldest first.
 
     Raises
     ------
@@ -164,32 +170,42 @@ def pending(spec: MigrationSpec, bind: Bindable, target: str = HEAD) -> tuple[Re
     SchemaRevisionError
         If the recorded revision is unknown to this version.
     """
+    spec = spec_at_schema.spec
     chain = history(spec)
-    start = _recorded_position(spec, current_revision(spec, bind))
+    start = _recorded_position(spec, current_revision(spec_at_schema, bind))
     return chain[start + 1 : _position(spec, target) + 1]
 
 
-def _run(spec: MigrationSpec, bind: Bindable, extras: Mapping[str, Any], run: Any) -> None:
+def _run(spec_at_schema: SpecAtSchema, bind: Bindable, extras: Mapping[str, Any], run: Any) -> None:
     """Call *run* with a config bound to a connection that Alembic may commit on.
 
     An Engine gets its own connection with no transaction begun, so each revision
     commits separately. A Connection or Session is used as given, in the caller's transaction.
     """
-    config = _config(spec.versions, downgrade=spec.downgrade)
+    config = _config(spec_at_schema.spec.versions, downgrade=spec_at_schema.spec.downgrade)
     config.attributes.update(
-        version_table=spec.table_name(bind),
-        version_table_schema=spec.version_table_schema(bind),
-        extras=dict(extras),
+        version_table=spec_at_schema.spec.version_table,
+        version_table_schema=spec_at_schema.schema,
+        extras={**extras, HOSTED_TAGS: spec_at_schema.tags},
     )
-    if isinstance(bind, Engine):
-        with bind.connect() as connection:
-            config.attributes["connection"] = connection
-            _alembic(run, config)
-            connection.commit()
-    else:
-        with open_connection(bind) as connection:
-            config.attributes["connection"] = connection
-            _alembic(run, config)
+    try:
+        if isinstance(bind, Engine):
+            with bind.connect() as connection:
+                config.attributes["connection"] = connection
+                _alembic(run, config)
+                connection.commit()
+        else:
+            with open_connection(bind) as connection:
+                config.attributes["connection"] = connection
+                _alembic(run, config)
+    except ProgrammingError as exc:
+        if not is_insufficient_privilege(exc):
+            raise
+        raise MigrationError(
+            f"The login {_as_bind(bind).engine.url.username!r} cannot write the {spec_at_schema.spec.name} in {spec_at_schema} "
+            f"({str(exc.orig).splitlines()[0]}). A user that can write there must run the "
+            "upgrade."
+        ) from exc
 
 
 def _alembic(run: Any, config: Config) -> None:
@@ -200,13 +216,13 @@ def _alembic(run: Any, config: Config) -> None:
 
 
 def upgrade(
-    spec: MigrationSpec,
+    spec_at_schema: SpecAtSchema,
     bind: Bindable,
     target: str = HEAD,
     *,
     extras: Mapping[str, Any] | None = None,
 ) -> tuple[Revision, ...]:
-    """Apply the revisions between the recorded revision and *target*.
+    """Apply the revisions between the revision recorded in one schema and *target*.
 
     Each revision commits on its own when *bind* is an Engine, so a failure
     leaves the earlier revisions applied and recorded. A Connection or Session takes
@@ -214,7 +230,9 @@ def upgrade(
 
     Parameters
     ----------
-    spec : MigrationSpec
+    spec_at_schema : SpecAtSchema
+        The spec at the schema to upgrade. Revisions read the tags it hosts
+        with ``revision_extra("hosted_tags")``.
     bind : Engine, Connection or Session
         Writable.
     target : str
@@ -226,28 +244,33 @@ def upgrade(
     -------
     tuple[Revision, ...]
         The revisions applied, oldest first.
+
+    Raises
+    ------
+    MigrationError
+        If the login cannot write the schema.
     """
-    applied = pending(spec, bind, target)
+    applied = pending(spec_at_schema, bind, target)
     if applied:
-        _run(spec, bind, extras or {}, lambda config: command.upgrade(config, target))
+        _run(spec_at_schema, bind, extras or {}, lambda config: command.upgrade(config, target))
     return applied
 
 
 def downgrade(
-    spec: MigrationSpec,
+    spec_at_schema: SpecAtSchema,
     bind: Bindable,
     target: str,
     *,
     extras: Mapping[str, Any] | None = None,
 ) -> tuple[Revision, ...]:
-    """Reverse the revisions between the recorded revision and *target*.
+    """Reverse the revisions between the revision recorded in one schema and *target*.
 
     Every revision in range is checked for a ``downgrade()`` before the
     database is touched.
 
     Parameters
     ----------
-    spec : MigrationSpec
+    spec_at_schema : SpecAtSchema
     bind : Engine, Connection or Session
         Writable.
     target : str
@@ -266,10 +289,11 @@ def downgrade(
         If *spec* does not support downgrades, *target* is unknown, or a
         revision in range defines no ``downgrade()``.
     """
+    spec = spec_at_schema.spec
     if not spec.downgrade:
         raise MigrationError(f"The {spec.name} does not support downgrades.")
     chain = history(spec)
-    end = _recorded_position(spec, current_revision(spec, bind))
+    end = _recorded_position(spec, current_revision(spec_at_schema, bind))
     reversed_revisions = tuple(reversed(chain[_position(spec, target) + 1 : end + 1]))
     scripts = _scripts(spec)
     for revision in reversed_revisions:
@@ -280,16 +304,16 @@ def downgrade(
                 "Restore a backup instead."
             )
     if reversed_revisions:
-        _run(spec, bind, extras or {}, lambda config: command.downgrade(config, target))
+        _run(spec_at_schema, bind, extras or {}, lambda config: command.downgrade(config, target))
     return reversed_revisions
 
 
-def stamp(spec: MigrationSpec, bind: Bindable, revision: str) -> None:
-    """Record *revision* without running any revision.
+def stamp(spec_at_schema: SpecAtSchema, bind: Bindable, revision: str) -> None:
+    """Record *revision* in one schema without running any revision.
 
     Parameters
     ----------
-    spec : MigrationSpec
+    spec_at_schema : SpecAtSchema
     bind : Engine, Connection or Session
         Writable.
     revision : str
@@ -298,10 +322,10 @@ def stamp(spec: MigrationSpec, bind: Bindable, revision: str) -> None:
     Raises
     ------
     MigrationError
-        If *revision* is unknown.
+        If *revision* is unknown, or the login cannot write the schema.
     """
-    _position(spec, revision)
-    _run(spec, bind, {}, lambda config: command.stamp(config, revision))
+    _position(spec_at_schema.spec, revision)
+    _run(spec_at_schema, bind, {}, lambda config: command.stamp(config, revision))
 
 
 def revision_extra(name: str) -> Any:
@@ -336,14 +360,14 @@ class RevisionState(StrEnum):
 
 @dataclass(frozen=True)
 class RevisionStatus:
-    """A database's recorded revision compared with the expected one.
+    """The revision recorded in one schema compared with the expected one.
 
     Attributes
     ----------
     current : str or None
-        Revision recorded in the database, ``None`` when it records none.
+        Revision recorded in the schema, ``None`` when it records none.
     expected : str
-        Revision the code expects.
+        Revision the code expects, the head of the spec.
     state : RevisionState
     message : str
         Full sentence describing the state, ending with how to resolve a mismatch.
@@ -356,57 +380,60 @@ class RevisionStatus:
 
     @property
     def ok(self) -> bool:
-        """Whether the database may be used: at the expected revision, or new."""
+        """Whether the schema may be used: at the expected revision, or new."""
         return self.state in (RevisionState.MATCHED, RevisionState.NEW)
 
 
+IsNew = Callable[[Bindable, SpecAtSchema], bool]
+"""Whether nothing has been created in a schema yet, given the bind and the schema."""
+
+
 def revision_status(
-    spec: MigrationSpec,
+    spec_at_schema: SpecAtSchema,
     bind: Bindable,
     *,
-    is_new: Callable[[Bindable], bool] | None = None,
+    is_new: IsNew | None = None,
     hint: str = "",
-    expected: str | None = None,
 ) -> RevisionStatus:
-    """Compare the database's recorded revision with the expected one.
+    """Compare the revision recorded in one schema with the head of the spec.
 
     Parameters
     ----------
-    spec : MigrationSpec
+    spec_at_schema : SpecAtSchema
     bind : Engine, Connection or Session
-    is_new : Callable[[Engine, Connection or Session], bool], optional
-        Called with *bind* only when the database records no revision. Returns
-        whether nothing has been created in it yet. Without it a database that
-        records no revision is never new.
+    is_new : Callable[[Engine, Connection or Session, SpecAtSchema], bool], optional
+        Called with *bind* and *spec_at_schema* only when the schema records no revision.
+        Returns whether nothing has been created in it yet. Without it a
+        schema that records no revision is never new.
     hint : str
-        How the user brings the database to the expected revision, appended to
+        How the user brings the schema to the expected revision, appended to
         the message when it is behind or unversioned.
-    expected : str, optional
-        Revision the code expects. Defaults to the head of *spec*.
 
     Returns
     -------
     RevisionStatus
     """
-    expected = expected or head_revision(spec)
-    current = current_revision(spec, bind)
+    spec = spec_at_schema.spec
+    subject = f"The {spec.name} in {spec_at_schema}"
+    expected = head_revision(spec)
+    current = current_revision(spec_at_schema, bind)
     if current == expected:
         return RevisionStatus(
-            current, expected, RevisionState.MATCHED, f"The {spec.name} is at revision {expected}."
+            current, expected, RevisionState.MATCHED, f"{subject} is at revision {expected}."
         )
     if current is None:
-        if is_new is not None and is_new(bind):
+        if is_new is not None and is_new(bind, spec_at_schema):
             return RevisionStatus(
                 current,
                 expected,
                 RevisionState.NEW,
-                f"The {spec.name} is new and records no revision yet.",
+                f"{subject} is new and records no revision yet.",
             )
         return RevisionStatus(
             current,
             expected,
             RevisionState.UNVERSIONED,
-            f"The {spec.name} records no schema revision, and this version expects "
+            f"{subject} records no schema revision, and this version expects "
             f"{expected}. {hint}".rstrip(),
         )
     ids = _ids(spec)
@@ -415,14 +442,14 @@ def revision_status(
             current,
             expected,
             RevisionState.AHEAD,
-            f"The {spec.name} is at schema revision {current}, which is newer than the "
+            f"{subject} is at schema revision {current}, which is newer than the "
             f"{expected} this version expects. Upgrade the package.",
         )
     return RevisionStatus(
         current,
         expected,
         RevisionState.BEHIND,
-        f"The {spec.name} is at schema revision {current}, and this version expects "
+        f"{subject} is at schema revision {current}, and this version expects "
         f"{expected}. {hint}".rstrip(),
     )
 
@@ -431,64 +458,69 @@ def ensure_revision(
     spec: MigrationSpec,
     bind: Bindable,
     *,
-    is_new: Callable[[Bindable], bool],
+    is_new: IsNew,
     hint: str,
     writable: bool,
-    expected: str | None = None,
     error: type[SchemaRevisionError] = SchemaRevisionError,
-) -> RevisionStatus:
-    """Refuse a database that is not at the expected revision, and stamp a new one for a writer.
+) -> dict[str | None, RevisionStatus]:
+    """Refuse a database whose hosted schemas are not all at the head, and stamp new ones for a writer.
 
-    Two writers that open the same new database at once may both try to stamp
-    it. The one that loses finds the expected revision recorded and carries on.
+    Every schema *bind* hosts is checked on its own, see
+    :meth:`MigrationSpec.at_each_schema`. Two writers that open the same new
+    schema at once may both try to stamp it. The one that loses finds the
+    expected revision recorded and carries on.
 
     Parameters
     ----------
     spec : MigrationSpec
     bind : Engine, Connection or Session
-    is_new : Callable[[Engine, Connection or Session], bool]
+    is_new : Callable[[Engine, Connection or Session, SpecAtSchema], bool]
         As for :func:`revision_status`.
     hint : str
         As for :func:`revision_status`.
     writable : bool
-        Whether the caller may write. Only a writer stamps a new database.
-    expected : str, optional
-        Revision the code expects. Defaults to the head of *spec*.
+        Whether the caller may write. Only a writer stamps a new schema.
     error : type[SchemaRevisionError]
         Raised on a mismatch. A consumer passes its own subclass.
 
     Returns
     -------
-    RevisionStatus
-        The status found before any stamp.
+    dict[str or None, RevisionStatus]
+        The status of each hosted schema found before any stamp.
 
     Raises
     ------
     SchemaRevisionError
-        Or *error*, if the database is unversioned but not new, behind or ahead.
+        Or *error*, if a schema is unversioned but not new, behind or ahead.
+        Names the first such schema.
+    MigrationError
+        If a writer cannot write the schema it has to stamp.
     """
-    status = revision_status(spec, bind, is_new=is_new, hint=hint, expected=expected)
-    if not status.ok:
-        raise error(status.message, current=status.current, expected=status.expected)
-    if status.state is RevisionState.NEW and writable:
-        try:
-            stamp(spec, bind, status.expected)
-        except (IntegrityError, ProgrammingError):
-            if current_revision(spec, bind) != status.expected:
-                raise
-    return status
+    statuses: dict[str | None, RevisionStatus] = {}
+    for spec_at_schema in spec.at_each_schema(bind):
+        status = revision_status(spec_at_schema, bind, is_new=is_new, hint=hint)
+        if not status.ok:
+            raise error(status.message, current=status.current, expected=status.expected)
+        statuses[spec_at_schema.schema] = status
+        if status.state is RevisionState.NEW and writable:
+            try:
+                stamp(spec_at_schema, bind, status.expected)
+            except (IntegrityError, ProgrammingError):
+                if current_revision(spec_at_schema, bind) != status.expected:
+                    raise
+    return statuses
 
 
 @dataclass(frozen=True)
 class UpgradeResult:
-    """What :func:`upgrade_or_stamp` did or, for a dry run, would do.
+    """What :func:`upgrade_or_stamp` did or, for a dry run, would do in one schema.
 
     Attributes
     ----------
     revisions : tuple[Revision, ...]
-        Revisions applied, oldest first. Empty when the database was new.
+        Revisions applied, oldest first. Empty when the schema was new.
     stamped : str or None
-        Revision recorded without running anything because the database was
+        Revision recorded without running anything because the schema was
         new, ``None`` otherwise.
     """
 
@@ -501,11 +533,16 @@ def upgrade_or_stamp(
     bind: Bindable,
     target: str = HEAD,
     *,
-    is_new: Callable[[Bindable], bool] | None = None,
+    is_new: IsNew | None = None,
     extras: Mapping[str, Any] | None = None,
     dry_run: bool = False,
-) -> UpgradeResult:
-    """Bring the database to *target*, recording a new database instead of replaying history.
+) -> dict[str | None, UpgradeResult]:
+    """Bring every hosted schema to *target*, recording a new schema instead of replaying history.
+
+    Each schema is upgraded in its own transactions. Schemas on different
+    databases cannot be made atomic, so a failure leaves the schemas not yet
+    reached behind. The gate reports them, and running this again continues.
+    Revisions are therefore written to be repeatable.
 
     Parameters
     ----------
@@ -514,8 +551,8 @@ def upgrade_or_stamp(
         Writable.
     target : str
         Revision to stop at, or ``"head"``.
-    is_new : Callable[[Engine, Connection or Session], bool], optional
-        As for :func:`revision_status`. A new database is stamped at *target*.
+    is_new : Callable[[Engine, Connection or Session, SpecAtSchema], bool], optional
+        As for :func:`revision_status`. A new schema is stamped at *target*.
     extras : Mapping[str, Any], optional
         Made available to revisions through :func:`revision_extra`.
     dry_run : bool
@@ -523,24 +560,35 @@ def upgrade_or_stamp(
 
     Returns
     -------
-    UpgradeResult
+    dict[str or None, UpgradeResult]
+        What happened in each hosted schema.
 
     Raises
     ------
     MigrationError
-        If *target* is unknown.
+        If *target* is unknown, or the login cannot write a schema.
     SchemaRevisionError
-        If the recorded revision is unknown to this version.
+        If a recorded revision is unknown to this version.
     """
-    if is_new is not None and current_revision(spec, bind) is None and is_new(bind):
-        _position(spec, target)
-        if not dry_run:
-            stamp(spec, bind, target)
-        return UpgradeResult((), head_revision(spec) if target == HEAD else target)
-    planned = pending(spec, bind, target)
-    if planned and not dry_run:
-        upgrade(spec, bind, target, extras=extras)
-    return UpgradeResult(planned)
+    results: dict[str | None, UpgradeResult] = {}
+    for spec_at_schema in spec.at_each_schema(bind):
+        if (
+            is_new is not None
+            and current_revision(spec_at_schema, bind) is None
+            and is_new(bind, spec_at_schema)
+        ):
+            _position(spec, target)
+            if not dry_run:
+                stamp(spec_at_schema, bind, target)
+            results[spec_at_schema.schema] = UpgradeResult(
+                (), head_revision(spec) if target == HEAD else target
+            )
+            continue
+        planned = pending(spec_at_schema, bind, target)
+        if planned and not dry_run:
+            upgrade(spec_at_schema, bind, target, extras=extras)
+        results[spec_at_schema.schema] = UpgradeResult(planned)
+    return results
 
 
 def new_revision(spec: MigrationSpec, message: str) -> Path:

@@ -20,7 +20,6 @@ from sqlalchemy.exc import IntegrityError
 from typer.testing import CliRunner
 
 from oa_configurator.config import OAConfiguratorConfig
-from oa_configurator.domains.resources.sql import Role
 from oa_configurator.migrations import (
     BASE,
     MigrationError,
@@ -40,7 +39,6 @@ from oa_configurator.migrations import (
     upgrade,
     upgrade_or_stamp,
     validate_chain,
-    version_table_name,
 )
 from oa_configurator.testing import DIALECT_PARAMS, isolated_test_database
 
@@ -104,7 +102,7 @@ def toy():
                 downgrade_body=f'op.drop_table("{table}")',
             )
         spec = MigrationSpec(
-            "toy store", versions, f"{prefix}_version", downgrade=downgrade_enabled
+            "toy store", versions, f"{prefix}_alembic_version", downgrade=downgrade_enabled
         )
         return replace(spec, **overrides)
 
@@ -113,8 +111,7 @@ def toy():
 
 def table_of(spec: MigrationSpec, number: int) -> str:
     """Name of the table revision *number* of a toy spec creates."""
-    assert isinstance(spec.version_table, str)
-    return f"{spec.version_table.removesuffix('_version')}_{number}"
+    return f"{spec.version_table.removesuffix('_alembic_version')}_{number}"
 
 
 @pytest.fixture(params=DIALECT_PARAMS)
@@ -135,6 +132,12 @@ def migration_engine(request):
                 for name in sa.inspect(connection).get_table_names():
                     if name.startswith("toy_"):
                         connection.execute(sa.text(f'DROP TABLE IF EXISTS "{name}"'))
+
+
+def only[T](per_schema: dict[str | None, T]) -> T:
+    """The one entry of a result that is keyed by hosted schema."""
+    (value,) = per_schema.values()
+    return value
 
 
 def tables(engine: sa.Engine) -> set[str]:
@@ -171,51 +174,56 @@ class TestUpgrade:
     def test_applies_every_revision_then_nothing(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
 
-        applied = upgrade(spec, migration_engine)
+        applied = upgrade(spec.at_schema(None), migration_engine)
 
         assert [r.revision for r in applied] == ["0001", "0002", "0003"]
-        assert current_revision(spec, migration_engine) == "0003"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
         assert tables(migration_engine) >= {table_of(spec, n) for n in (1, 2, 3)}
-        assert upgrade(spec, migration_engine) == ()
+        assert upgrade(spec.at_schema(None), migration_engine) == ()
 
     def test_target_stops_early_and_resumes(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
 
-        upgrade(spec, migration_engine, "0002")
+        upgrade(spec.at_schema(None), migration_engine, "0002")
 
-        assert current_revision(spec, migration_engine) == "0002"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0002"
         assert table_of(spec, 3) not in tables(migration_engine)
-        assert [r.revision for r in upgrade(spec, migration_engine)] == ["0003"]
+        assert [r.revision for r in upgrade(spec.at_schema(None), migration_engine)] == ["0003"]
 
     def test_target_behind_the_recorded_revision_does_nothing(
         self, migration_engine, toy, tmp_path
     ):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
-        assert upgrade(spec, migration_engine, "0001") == ()
-        assert current_revision(spec, migration_engine) == "0003"
+        assert upgrade(spec.at_schema(None), migration_engine, "0001") == ()
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
 
     def test_pending_lists_without_changing_anything(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine, "0001")
+        upgrade(spec.at_schema(None), migration_engine, "0001")
 
-        assert [r.revision for r in pending(spec, migration_engine)] == ["0002", "0003"]
-        assert [r.revision for r in pending(spec, migration_engine, "0002")] == ["0002"]
-        assert current_revision(spec, migration_engine) == "0001"
+        assert [r.revision for r in pending(spec.at_schema(None), migration_engine)] == [
+            "0002",
+            "0003",
+        ]
+        assert [r.revision for r in pending(spec.at_schema(None), migration_engine, "0002")] == [
+            "0002"
+        ]
+        assert current_revision(spec.at_schema(None), migration_engine) == "0001"
 
     def test_unknown_target_is_refused(self, migration_engine, toy, tmp_path):
         with pytest.raises(MigrationError, match="Unknown toy store revision '0009'"):
-            upgrade(toy(tmp_path), migration_engine, "0009")
+            upgrade(toy(tmp_path).at_schema(None), migration_engine, "0009")
 
     def test_failing_revision_leaves_earlier_ones_applied(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
         write_revision(spec.versions, 3, 'raise RuntimeError("boom")')
 
         with pytest.raises(RuntimeError, match="boom"):
-            upgrade(spec, migration_engine)
+            upgrade(spec.at_schema(None), migration_engine)
 
-        assert current_revision(spec, migration_engine) == "0002"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0002"
         assert tables(migration_engine) >= {table_of(spec, 1), table_of(spec, 2)}
 
     def test_connection_takes_part_in_the_callers_transaction(
@@ -224,19 +232,10 @@ class TestUpgrade:
         spec = toy(tmp_path)
 
         with migration_engine.begin() as connection:
-            upgrade(spec, connection)
-            assert current_revision(spec, connection) == "0003"
+            upgrade(spec.at_schema(None), connection)
+            assert current_revision(spec.at_schema(None), connection) == "0003"
 
-        assert current_revision(spec, migration_engine) == "0003"
-
-    def test_version_table_name_comes_from_the_spec(self, migration_engine, toy, tmp_path):
-        name = f"toy_{uuid.uuid4().hex[:8]}_version"
-        spec = toy(tmp_path, version_table=lambda bind: name)
-        write_revision(spec.versions, 1, "pass")
-
-        upgrade(spec, migration_engine, "0001")
-
-        assert name in tables(migration_engine)
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
 
 
 class TestExtras:
@@ -249,7 +248,7 @@ class TestExtras:
         )
         table = f"toy_{uuid.uuid4().hex[:8]}_extra"
 
-        upgrade(spec, migration_engine, extras={"table": table})
+        upgrade(spec.at_schema(None), migration_engine, extras={"table": table})
 
         assert table in tables(migration_engine)
 
@@ -258,9 +257,9 @@ class TestExtras:
         write_revision(spec.versions, 1, 'revision_extra("cdm")')
 
         with pytest.raises(MigrationError, match="needs the 'cdm' extra"):
-            upgrade(spec, migration_engine)
+            upgrade(spec.at_schema(None), migration_engine)
 
-        assert current_revision(spec, migration_engine) is None
+        assert current_revision(spec.at_schema(None), migration_engine) is None
 
 
 class TestSession:
@@ -270,85 +269,85 @@ class TestSession:
         spec = toy(tmp_path)
 
         with so.Session(migration_engine) as session:
-            upgrade(spec, session)
-            assert current_revision(spec, session) == "0003"
+            upgrade(spec.at_schema(None), session)
+            assert current_revision(spec.at_schema(None), session) == "0003"
             session.commit()
 
-        assert current_revision(spec, migration_engine) == "0003"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
 
 
 class TestStamp:
     def test_records_a_revision_without_running_it(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
 
-        stamp(spec, migration_engine, "0002")
+        stamp(spec.at_schema(None), migration_engine, "0002")
 
-        assert current_revision(spec, migration_engine) == "0002"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0002"
         assert not tables(migration_engine) - {spec.version_table}
 
     def test_head_alias_and_connection(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
 
         with migration_engine.begin() as connection:
-            stamp(spec, connection, "head")
+            stamp(spec.at_schema(None), connection, "head")
 
-        assert current_revision(spec, migration_engine) == "0003"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
 
     def test_unknown_revision_is_refused(self, migration_engine, toy, tmp_path):
         with pytest.raises(MigrationError, match="Unknown toy store revision '0009'"):
-            stamp(toy(tmp_path), migration_engine, "0009")
+            stamp(toy(tmp_path).at_schema(None), migration_engine, "0009")
 
 
 class TestDowngrade:
     def test_reverses_down_to_the_target(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path, downgrade_enabled=True)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
-        reversed_revisions = downgrade(spec, migration_engine, "0001")
+        reversed_revisions = downgrade(spec.at_schema(None), migration_engine, "0001")
 
         assert [r.revision for r in reversed_revisions] == ["0003", "0002"]
-        assert current_revision(spec, migration_engine) == "0001"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0001"
         assert table_of(spec, 1) in tables(migration_engine)
         assert not tables(migration_engine) & {table_of(spec, 2), table_of(spec, 3)}
 
     def test_base_reverses_everything(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path, downgrade_enabled=True)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
-        downgrade(spec, migration_engine, BASE)
+        downgrade(spec.at_schema(None), migration_engine, BASE)
 
-        assert current_revision(spec, migration_engine) is None
+        assert current_revision(spec.at_schema(None), migration_engine) is None
 
     def test_refused_when_the_spec_does_not_support_it(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
         with pytest.raises(MigrationError, match="does not support downgrades"):
-            downgrade(spec, migration_engine, "0001")
+            downgrade(spec.at_schema(None), migration_engine, "0001")
 
     def test_revision_without_downgrade_stops_before_any_change(
         self, migration_engine, toy, tmp_path
     ):
         spec = toy(tmp_path, downgrade_enabled=True)
         write_revision(spec.versions, 2, "pass", downgrade_body=None)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
         with pytest.raises(MigrationError, match="Revision 0002 .* cannot be reversed"):
-            downgrade(spec, migration_engine, "0001")
+            downgrade(spec.at_schema(None), migration_engine, "0001")
 
-        assert current_revision(spec, migration_engine) == "0003"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
 
 
 class TestGate:
-    def gate(self, spec, engine, *, is_new=False, expected=None):
-        status = ensure_revision(
-            spec, engine, is_new=lambda bind: is_new, hint=_HINT, writable=False, expected=expected
+    def gate(self, spec, engine, *, is_new=False):
+        statuses = ensure_revision(
+            spec, engine, is_new=lambda bind, spec_at_schema: is_new, hint=_HINT, writable=False
         )
-        return status.state is RevisionState.NEW
+        return only(statuses).state is RevisionState.NEW
 
     def test_matching_revision_passes(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
         assert self.gate(spec, migration_engine) is False
 
@@ -357,13 +356,13 @@ class TestGate:
 
     def test_is_not_asked_once_a_revision_is_recorded(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
-        def never(bind) -> bool:
+        def never(bind, spec_at_schema) -> bool:
             raise AssertionError("is_new must not be called")
 
-        status = ensure_revision(spec, migration_engine, is_new=never, hint=_HINT, writable=False)
-        assert status.state is RevisionState.MATCHED
+        statuses = ensure_revision(spec, migration_engine, is_new=never, hint=_HINT, writable=False)
+        assert only(statuses).state is RevisionState.MATCHED
 
     def test_unversioned_existing_database_is_refused_with_the_hint(
         self, migration_engine, toy, tmp_path
@@ -376,7 +375,7 @@ class TestGate:
 
     def test_behind_is_refused_with_the_hint(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine, "0002")
+        upgrade(spec.at_schema(None), migration_engine, "0002")
 
         with pytest.raises(SchemaRevisionError, match="at schema revision 0002") as caught:
             self.gate(spec, migration_engine)
@@ -388,9 +387,9 @@ class TestGate:
         self, migration_engine, toy, tmp_path
     ):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
         write_revision(spec.versions, 4, "pass")
-        stamp(spec, migration_engine, "0004")
+        stamp(spec.at_schema(None), migration_engine, "0004")
         older = toy(tmp_path / "older", version_table=spec.version_table)
 
         with pytest.raises(SchemaRevisionError, match="Upgrade the package") as caught:
@@ -398,41 +397,26 @@ class TestGate:
 
         assert caught.value.current == "0004"
 
-    def test_expected_revision_below_the_recorded_one_is_ahead(
-        self, migration_engine, toy, tmp_path
-    ):
-        spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
-
-        with pytest.raises(SchemaRevisionError, match="Upgrade the package"):
-            self.gate(spec, migration_engine, expected="0002")
-
-    def test_expected_revision_replaces_head(self, migration_engine, toy, tmp_path):
-        spec = toy(tmp_path)
-        upgrade(spec, migration_engine, "0002")
-
-        assert self.gate(spec, migration_engine, expected="0002") is False
-
     def test_pending_refuses_a_revision_the_code_does_not_know(
         self, migration_engine, toy, tmp_path
     ):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
         write_revision(spec.versions, 4, "pass")
-        stamp(spec, migration_engine, "0004")
+        stamp(spec.at_schema(None), migration_engine, "0004")
         older = toy(tmp_path / "older", version_table=spec.version_table)
 
         with pytest.raises(SchemaRevisionError, match="does not know"):
-            pending(older, migration_engine)
+            pending(older.at_schema(None), migration_engine)
 
 
 class TestRevisionStatus:
-    def status(self, spec, engine, *, is_new=None, expected=None):
-        return revision_status(spec, engine, is_new=is_new, hint=_HINT, expected=expected)
+    def status(self, spec, engine, *, is_new=None):
+        return revision_status(spec.at_schema(None), engine, is_new=is_new, hint=_HINT)
 
     def test_matched(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
         status = self.status(spec, migration_engine)
 
@@ -446,9 +430,9 @@ class TestRevisionStatus:
     def test_new_needs_the_new_database_test(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
 
-        assert self.status(spec, migration_engine, is_new=lambda bind: True).state is (
-            RevisionState.NEW
-        )
+        assert self.status(
+            spec, migration_engine, is_new=lambda bind, spec_at_schema: True
+        ).state is (RevisionState.NEW)
         assert self.status(spec, migration_engine).state is RevisionState.UNVERSIONED
 
     def test_unversioned_and_behind_carry_the_hint_and_are_not_ok(
@@ -456,7 +440,7 @@ class TestRevisionStatus:
     ):
         spec = toy(tmp_path)
         unversioned = self.status(spec, migration_engine)
-        upgrade(spec, migration_engine, "0002")
+        upgrade(spec.at_schema(None), migration_engine, "0002")
         behind = self.status(spec, migration_engine)
 
         assert unversioned.state is RevisionState.UNVERSIONED
@@ -468,9 +452,12 @@ class TestRevisionStatus:
 
     def test_ahead_says_to_upgrade_the_package(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
+        write_revision(spec.versions, 4, "pass")
+        stamp(spec.at_schema(None), migration_engine, "0004")
+        older = toy(tmp_path / "older", version_table=spec.version_table)
 
-        status = self.status(spec, migration_engine, expected="0002")
+        status = self.status(older, migration_engine)
 
         assert status.state is RevisionState.AHEAD
         assert "Upgrade the package" in status.message
@@ -478,30 +465,35 @@ class TestRevisionStatus:
 
 class TestEnsureRevision:
     def ensure(self, spec, engine, *, is_new=True, writable=True, **kwargs):
-        return ensure_revision(
-            spec, engine, is_new=lambda bind: is_new, hint=_HINT, writable=writable, **kwargs
+        return only(
+            ensure_revision(
+                spec,
+                engine,
+                is_new=lambda bind, spec_at_schema: is_new,
+                hint=_HINT,
+                writable=writable,
+                **kwargs,
+            )
         )
 
-    def test_writer_stamps_a_new_database_at_the_expected_revision(
-        self, migration_engine, toy, tmp_path
-    ):
+    def test_writer_stamps_a_new_database_at_the_head(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
 
-        status = self.ensure(spec, migration_engine, expected="0002")
+        status = self.ensure(spec, migration_engine)
 
         assert status.state is RevisionState.NEW
-        assert current_revision(spec, migration_engine) == "0002"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
 
     def test_reader_leaves_a_new_database_unrecorded(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
 
         self.ensure(spec, migration_engine, writable=False)
 
-        assert current_revision(spec, migration_engine) is None
+        assert current_revision(spec.at_schema(None), migration_engine) is None
 
     def test_matching_database_is_left_alone(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
         assert self.ensure(spec, migration_engine, is_new=False).state is RevisionState.MATCHED
 
@@ -518,20 +510,20 @@ class TestEnsureRevision:
         spec = toy(tmp_path)
         real_stamp = stamp
 
-        def stamped_by_another_writer(spec, bind, revision):
-            real_stamp(spec, bind, revision)
+        def stamped_by_another_writer(spec_at_schema, bind, revision):
+            real_stamp(spec_at_schema, bind, revision)
             raise IntegrityError("INSERT", {}, Exception("duplicate key"))
 
         monkeypatch.setattr("oa_configurator.migrations.runner.stamp", stamped_by_another_writer)
 
         self.ensure(spec, migration_engine)
 
-        assert current_revision(spec, migration_engine) == "0003"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
 
     def test_a_stamp_failure_that_recorded_nothing_is_raised(
         self, migration_engine, toy, tmp_path, monkeypatch
     ):
-        def failing(spec, bind, revision):
+        def failing(spec_at_schema, bind, revision):
             raise IntegrityError("INSERT", {}, Exception("not a race"))
 
         monkeypatch.setattr("oa_configurator.migrations.runner.stamp", failing)
@@ -546,36 +538,48 @@ class TestUpgradeOrStamp:
     ):
         spec = toy(tmp_path)
 
-        result = upgrade_or_stamp(spec, migration_engine, is_new=lambda bind: True)
+        result = only(
+            upgrade_or_stamp(spec, migration_engine, is_new=lambda bind, spec_at_schema: True)
+        )
 
         assert (result.revisions, result.stamped) == ((), "0003")
-        assert current_revision(spec, migration_engine) == "0003"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
         assert tables(migration_engine) == {spec.version_table}
 
     def test_dry_run_changes_nothing(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
 
-        new = upgrade_or_stamp(spec, migration_engine, is_new=lambda bind: True, dry_run=True)
-        old = upgrade_or_stamp(spec, migration_engine, dry_run=True)
+        new = only(
+            upgrade_or_stamp(
+                spec, migration_engine, is_new=lambda bind, spec_at_schema: True, dry_run=True
+            )
+        )
+        old = only(upgrade_or_stamp(spec, migration_engine, dry_run=True))
 
         assert new.stamped == "0003"
         assert [revision.revision for revision in old.revisions] == ["0001", "0002", "0003"]
-        assert current_revision(spec, migration_engine) is None
+        assert current_revision(spec.at_schema(None), migration_engine) is None
         assert tables(migration_engine) == set()
 
     def test_existing_database_runs_the_pending_revisions(self, migration_engine, toy, tmp_path):
         spec = toy(tmp_path)
-        upgrade(spec, migration_engine, "0001")
+        upgrade(spec.at_schema(None), migration_engine, "0001")
 
-        result = upgrade_or_stamp(spec, migration_engine, is_new=lambda bind: True, extras={})
+        result = only(
+            upgrade_or_stamp(
+                spec, migration_engine, is_new=lambda bind, spec_at_schema: True, extras={}
+            )
+        )
 
         assert [revision.revision for revision in result.revisions] == ["0002", "0003"]
         assert result.stamped is None
-        assert current_revision(spec, migration_engine) == "0003"
+        assert current_revision(spec.at_schema(None), migration_engine) == "0003"
 
     def test_unknown_target_is_refused_for_a_new_database(self, migration_engine, toy, tmp_path):
         with pytest.raises(MigrationError, match="Unknown"):
-            upgrade_or_stamp(toy(tmp_path), migration_engine, "0099", is_new=lambda bind: True)
+            upgrade_or_stamp(
+                toy(tmp_path), migration_engine, "0099", is_new=lambda bind, spec_at_schema: True
+            )
 
 
 class TestDdl:
@@ -606,7 +610,7 @@ class TestDdl:
             """,
         )
 
-        upgrade(spec, migration_engine)
+        upgrade(spec.at_schema(None), migration_engine)
 
         columns = {column["name"] for column in sa.inspect(migration_engine).get_columns(table)}
         assert columns == {"id", "extra"}
@@ -697,17 +701,17 @@ class TestCli:
 
         behind = self.run(app, "status")
         assert behind.exit_code == 1
-        assert "Recorded revision: none. Expected: 0003." in behind.output
+        assert "recorded revision none, expected 0003." in behind.output
         assert "toy migrate upgrade" in behind.output
 
-        upgrade(spec, engine)
+        upgrade(spec.at_schema(None), engine)
         assert self.run(app, "status").exit_code == 0
 
     def test_status_says_when_the_database_is_ahead(self, cli, toy, tmp_path):
         spec = toy(tmp_path / "newer", count=4)
         older = toy(tmp_path / "older", version_table=spec.version_table)
         app, engine = cli(older)
-        upgrade(spec, engine)
+        upgrade(spec.at_schema(None), engine)
 
         result = self.run(app, "status")
 
@@ -721,15 +725,15 @@ class TestCli:
         result = self.run(app, "upgrade", "--dry-run")
 
         assert result.exit_code == 0
-        assert "Would apply" in result.output
-        assert current_revision(spec, engine) is None
+        assert "would apply" in result.output
+        assert current_revision(spec.at_schema(None), engine) is None
 
     def test_upgrade_applies_and_a_second_run_has_nothing_to_do(self, cli, toy, tmp_path):
         spec = toy(tmp_path)
         app, engine = cli(spec)
 
         assert self.run(app, "upgrade", "--to", "0002").exit_code == 0
-        assert current_revision(spec, engine) == "0002"
+        assert current_revision(spec.at_schema(None), engine) == "0002"
         assert self.run(app, "upgrade").exit_code == 0
         assert "Nothing to upgrade" in self.run(app, "upgrade").output
 
@@ -747,10 +751,10 @@ class TestCli:
 
         declined = self.run(app, "stamp", "0002", input="n\n")
         assert declined.exit_code != 0
-        assert current_revision(spec, engine) is None
+        assert current_revision(spec.at_schema(None), engine) is None
 
         assert self.run(app, "stamp", "0002", "--yes").exit_code == 0
-        assert current_revision(spec, engine) == "0002"
+        assert current_revision(spec.at_schema(None), engine) == "0002"
 
     def test_downgrade_is_mounted_only_when_the_spec_supports_it(self, cli, toy, tmp_path):
         app, _ = cli(toy(tmp_path))
@@ -760,12 +764,12 @@ class TestCli:
     def test_downgrade_reverses(self, cli, toy, tmp_path):
         spec = toy(tmp_path, downgrade_enabled=True)
         app, engine = cli(spec)
-        upgrade(spec, engine)
+        upgrade(spec.at_schema(None), engine)
 
         result = self.run(app, "downgrade", "0001", "--yes")
 
         assert result.exit_code == 0
-        assert current_revision(spec, engine) == "0001"
+        assert current_revision(spec.at_schema(None), engine) == "0001"
 
     def test_extras_are_supplied_to_revisions(self, cli, toy, tmp_path):
         spec = toy(tmp_path, count=0)
@@ -781,7 +785,7 @@ class TestCli:
 
     def test_new_database_needs_no_upgrade_with_the_hook(self, cli, toy, tmp_path):
         spec = toy(tmp_path)
-        app, engine = cli(spec, is_new=lambda bind: True)
+        app, engine = cli(spec, is_new=lambda bind, spec_at_schema: True)
 
         status = self.run(app, "status")
         assert status.exit_code == 0
@@ -789,15 +793,15 @@ class TestCli:
 
         dry = self.run(app, "upgrade", "--dry-run")
         assert "Would record revision 0003" in dry.output
-        assert current_revision(spec, engine) is None
+        assert current_revision(spec.at_schema(None), engine) is None
 
         assert self.run(app, "upgrade").exit_code == 0
-        assert current_revision(spec, engine) == "0003"
+        assert current_revision(spec.at_schema(None), engine) == "0003"
         assert not sa.inspect(engine).has_table(table_of(spec, 1))
 
     def test_old_database_still_replays_with_the_hook(self, cli, toy, tmp_path):
         spec = toy(tmp_path)
-        app, engine = cli(spec, is_new=lambda bind: False)
+        app, engine = cli(spec, is_new=lambda bind, spec_at_schema: False)
 
         assert self.run(app, "status").exit_code == 1
         assert self.run(app, "upgrade").exit_code == 0
@@ -806,11 +810,11 @@ class TestCli:
     def test_hook_is_not_asked_once_a_revision_is_recorded(self, cli, toy, tmp_path):
         spec = toy(tmp_path)
 
-        def never(bind) -> bool:
+        def never(bind, spec_at_schema) -> bool:
             raise AssertionError("is_new must not be called")
 
         app, engine = cli(spec, is_new=never)
-        upgrade(spec, engine, "0002")
+        upgrade(spec.at_schema(None), engine, "0002")
 
         assert self.run(app, "status").exit_code == 1
         assert self.run(app, "upgrade").exit_code == 0
@@ -823,22 +827,3 @@ class TestCli:
         assert self.run(without, "new", "x").exit_code == 2
         assert self.run(with_new, "new", "Add widgets").exit_code == 0
         assert (spec.versions / "0001_add_widgets.py").exists()
-
-
-class TestVersionTableName:
-    def test_prefixes_a_slug_of_the_entry_name(self):
-        assert version_table_name("pkg_version", "My Store") == "pkg_version_my_store"
-
-    def test_a_role_other_than_the_primary_gets_its_own_name(self):
-        assert version_table_name("pkg_version", "store", Role.PRIMARY) == "pkg_version_store"
-        assert version_table_name("pkg_version", "store", Role.VOCAB) == "pkg_version_store__vocab"
-
-    def test_a_long_entry_name_is_shortened_within_the_identifier_limit(self):
-        long_name = "store_" + "x" * 100
-        name = version_table_name("pkg_version", long_name)
-
-        assert len(name) <= 63
-        assert name != version_table_name("pkg_version", long_name + "y")
-        assert name == version_table_name("pkg_version", long_name)
-        assert len(version_table_name("pkg_version", long_name, Role.VOCAB)) <= 63
-        assert name != version_table_name("pkg_version", long_name, Role.VOCAB)

@@ -25,6 +25,7 @@ from .sql import (
     declared_schema_tags,
     is_ephemeral_url,
     open_connection,
+    preserve_create_rules,
 )
 
 if TYPE_CHECKING:
@@ -96,7 +97,8 @@ def create_tables(
         for table in tables:
             tables_by_metadata.setdefault(table.metadata, []).append(table)
         for metadata, metadata_tables in tables_by_metadata.items():
-            metadata.create_all(connection, tables=metadata_tables, checkfirst=True)
+            with preserve_create_rules(metadata):
+                metadata.create_all(connection, tables=metadata_tables, checkfirst=True)
         return
 
     related_by_metadata: dict[sa.MetaData, set[sa.Table]] = {}
@@ -148,10 +150,10 @@ def create_db(
         version table in. Ignored when *bindable* is given, which must claim
         them already. The claims belong to the package that calls this function.
     migrations : Iterable[MigrationSpec], optional
-        Specs that version the databases created here. A database that held
+        Specs that version the databases created here. A schema that held
         none of the metadata's tables beforehand and records no revision for a
         spec is stamped at its head, since it was created at the current layout.
-        A database that already held any of the tables is left as it is, because
+        A schema that already held any of the tables is left as it is, because
         its tables may predate the current layout. It reports no recorded
         revision until it is upgraded or stamped.
 
@@ -242,18 +244,20 @@ def create_db(
                         "create_engines(schema_claims=[...]) call."
                     )
                 inspector = sa.inspect(connection)
-                created_from_nothing = not any(
-                    inspector.has_table(
+                schemas_with_tables = {
+                    physical_schema_of(connection, schema_tag=table.schema)
+                    for table in tables
+                    if inspector.has_table(
                         table.name, schema=physical_schema_of(connection, schema_tag=table.schema)
                     )
-                    for table in tables
-                )
+                }
                 create_tables(connection, tables, resolved=resolved)
-            if not created_from_nothing:
-                continue
-            for spec in specs:
-                if current_revision(spec, bind) is None:
-                    stamp(spec, bind, HEAD)
+                for spec in specs:
+                    for spec_at_schema in spec.at_each_schema(connection):
+                        if spec_at_schema.schema not in schemas_with_tables and (
+                            current_revision(spec_at_schema, connection) is None
+                        ):
+                            stamp(spec_at_schema, connection, HEAD)
     finally:
         if owned_engines is not None:
             for engine in dict.fromkeys(owned_engines):

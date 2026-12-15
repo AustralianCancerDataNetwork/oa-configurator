@@ -7,20 +7,26 @@
 ```python
 from pathlib import Path
 
-from oa_configurator import physical_schema_of
 from oa_configurator.migrations import MigrationSpec
 
 SPEC = MigrationSpec(
     name="widget store",
     versions=Path(__file__).parent / "versions",
     version_table="my_package_alembic_version",
-    version_table_schema=physical_schema_of,
 )
 ```
 
-The revision is stored in a version table in the database, one row holding the id of the last applied revision. It travels with backups and copied files.
+A package has one chain of revisions. The revision is a fact about a schema, so it is stored in a version table inside each schema the package's tables live in, one row holding the id of the last applied revision. The table has the same name in every schema, so nothing is keyed by the name of a `[databases.*]` entry. It travels with the schema: it is gone when the schema is dropped, a renamed schema keeps it, and two entries that share a schema share its revision.
 
-`version_table` takes a string or a function of the bind, so a package can keep one version table per store. `version_table_name(prefix, database_config_name, role)` builds a table name for a `[databases.*]` entry, shortened to fit the identifier limit. A CDM entry whose vocabulary connection logs in as another user to the same database has two engines, and `role_of(bind)` tells which one a bind is, so each engine can keep its own revision. `version_table_schema` is a function of the bind as well, not a schema tag, so a schema that is resolved beneath `create_engine` can use it. It defaults to no schema. Binds are an `Engine`, a `Connection` or a `Session`.
+`version_table` is the package's prefix followed by `_alembic_version`, and never the bare `alembic_version`, which another package may use. A dialect without schemas, such as SQLite, has one namespace, so one table results and no second spec may use the name.
+
+## Schemas an engine hosts
+
+`hosted_schemas(bind)` lists the physical schemas an engine built by `create_engine()` hosts, each with the schema tags that live there. A colocated CDM entry is one schema with the primary, results and vocab tags. A split entry has the vocab tag in its own schema on the vocab engine. A schema claim adds its tag to the schema it names. A bind that `create_engine()` did not build hosts the connection's default schema with no tags, and SQLite has the one schema `None`.
+
+`spec.at_each_schema(bind)` gives the spec at each of those schemas, and `spec.at_schema(schema, tags)` at one of them. The functions that read or change one schema take such a `SpecAtSchema`. The gate, `upgrade_or_stamp` and the command line act on every hosted schema. Each schema is gated and upgraded on its own, and a revision reads the tags of the schema it runs in with `revision_extra("hosted_tags")`, so it touches only the tables that live there.
+
+Binds are an `Engine`, a `Connection` or a `Session`.
 
 ## Write revisions
 
@@ -50,15 +56,17 @@ A revision that needs something only the caller has, such as a session on anothe
 
 | Function | Purpose |
 |----------|---------|
-| `current_revision(spec, bind)` | Revision recorded in the database, or `None` |
+| `current_revision(spec_at_schema, bind)` | Revision recorded in one schema, or `None` |
 | `head_revision(spec)` | Latest revision in the package |
 | `history(spec)` | All revisions, oldest first |
-| `pending(spec, bind, target)` | Revisions an upgrade would apply |
-| `upgrade(spec, bind, target, extras=...)` | Apply revisions up to `target` (default `"head"`) |
-| `stamp(spec, bind, revision)` | Record a revision without running anything |
-| `downgrade(spec, bind, target)` | Reverse revisions, when the spec sets `downgrade=True` |
+| `pending(spec_at_schema, bind, target)` | Revisions an upgrade of one schema would apply |
+| `upgrade(spec_at_schema, bind, target, extras=...)` | Apply revisions to one schema up to `target` (default `"head"`) |
+| `stamp(spec_at_schema, bind, revision)` | Record a revision in one schema without running anything |
+| `downgrade(spec_at_schema, bind, target)` | Reverse revisions in one schema, when the spec sets `downgrade=True` |
 
-Downgrade is off unless the spec turns it on. Even then a revision without a `downgrade()` stops the run before anything changes.
+`spec_at_schema` is `spec.at_schema(schema, tags)` or an item of `spec.at_each_schema(bind)`. Downgrade is off unless the spec turns it on. Even then a revision without a `downgrade()` stops the run before anything changes.
+
+A login that cannot write a schema it has to change gets a `MigrationError` naming the schema and the login, which says that a user with write access must run the upgrade. Reading the revision needs only `SELECT`.
 
 ## Check a database when it is opened
 
@@ -76,9 +84,9 @@ class WidgetStoreVersionError(SchemaRevisionError, RuntimeError):
     pass
 
 
-def is_new(bind) -> bool:
+def is_new(bind, spec_at_schema) -> bool:
     with open_connection(bind) as connection:
-        return not sa.inspect(connection).has_table("widget")
+        return not sa.inspect(connection).has_table("widget", schema=spec_at_schema.schema)
 
 
 def open_store(engine: sa.Engine, *, writable: bool) -> None:
@@ -92,13 +100,15 @@ def open_store(engine: sa.Engine, *, writable: bool) -> None:
     )
 ```
 
-`ensure_revision` raises when the database is behind, ahead of the installed code, or has no recorded revision although it already holds data. The error carries `current` and `expected`, and is the class passed as `error`, so a package can raise its own. `is_new` receives the bind and is called only when no revision is recorded. A new database is stamped at the expected revision when `writable` is true and left alone otherwise. Two writers that open the same new database at once may both try to stamp it, and the one that loses carries on. Pass `expected` to compare against a revision other than head.
+`ensure_revision` checks every hosted schema against the head of the spec. It raises when one is behind, ahead of the installed code, or has no recorded revision although it already holds data, and the message names the schema. The error carries `current` and `expected`, and is the class passed as `error`, so a package can raise its own. `is_new` receives the bind and the schema, and is called only when that schema records no revision. A new schema is stamped at the head when `writable` is true and left alone otherwise. Two writers that open the same new schema at once may both try to stamp it, and the one that loses carries on. It returns the status of each hosted schema.
 
-`revision_status` returns the same comparison without raising: a `RevisionStatus` with the recorded and expected revision, a `RevisionState` (`MATCHED`, `NEW`, `UNVERSIONED`, `BEHIND` or `AHEAD`) and a message. Use it to report on a database.
+`revision_status(spec_at_schema, bind)` returns the same comparison for one schema without raising: a `RevisionStatus` with the recorded and expected revision, a `RevisionState` (`MATCHED`, `NEW`, `UNVERSIONED`, `BEHIND` or `AHEAD`) and a message. Use it to report on a schema.
 
 ## Upgrade a database
 
-`upgrade_or_stamp(spec, bind, target, is_new=..., dry_run=...)` brings a database to `target`. A new database is stamped at `target` instead of replaying the history. It returns an `UpgradeResult` with the revisions applied, or the revision stamped. With `dry_run=True` nothing changes and the result says what would happen.
+`upgrade_or_stamp(spec, bind, target, is_new=..., dry_run=...)` brings every hosted schema to `target`. A new schema is stamped at `target` instead of replaying the history. It returns an `UpgradeResult` for each schema, with the revisions applied or the revision stamped. With `dry_run=True` nothing changes and the results say what would happen.
+
+Each schema is upgraded in its own transactions. Schemas on different databases cannot be changed atomically, so a failure leaves the schemas not yet reached behind. The gate reports them and running the upgrade again continues, which is why revisions are written to be repeatable.
 
 ## Changes that are safe to repeat
 
@@ -116,7 +126,7 @@ Schemas are physical names. Alembic builds `ALTER TABLE` from the name it is giv
 
 ## Create a database
 
-`create_db(resolved, metadata, schema_claims=..., migrations=...)` creates every schema-tagged table of `metadata` on the databases a resolved database spans, routing each tag to the database that hosts it. Each spec in `migrations` is stamped at its head on every database that held none of the metadata's tables beforehand and records no revision for it, because that database was created at the current layout. A database that already held tables is left unversioned, since its tables may predate the current layout. Upgrade or stamp it with the command line. `schema_claims` are added to the engines it builds, for example the schema a spec keeps its version table in. `create_tables(connection, tables, resolved=...)` creates a given set of tables on one connection and leaves out foreign keys to a database that cannot hold them.
+`create_db(resolved, metadata, schema_claims=..., migrations=...)` creates every schema-tagged table of `metadata` on the databases a resolved database spans, routing each tag to the database that hosts it. Each spec in `migrations` is stamped at its head in every hosted schema that held none of the metadata's tables beforehand and records no revision for it, because that schema was created at the current layout. A schema that already held tables is left unversioned, since its tables may predate the current layout. Upgrade or stamp it with the command line. The tables and the revisions of a database commit in one transaction, so a failed stamp leaves no tables behind. `schema_claims` are added to the engines it builds. `create_tables(connection, tables, resolved=...)` creates a given set of tables on one connection and leaves out foreign keys to a database that cannot hold them.
 
 ## Command line
 
@@ -137,6 +147,6 @@ app.add_typer(
 )
 ```
 
-The app has `history`, `status` (exit code 1 when an upgrade is needed), `upgrade [--to] [--dry-run]` and `stamp`. `downgrade` is added when the spec supports it, and `new` when `include_new=True`. The commands dispose the engine that `open_engine` returns.
+The app has `history`, `status` (exit code 1 when an upgrade is needed), `upgrade [--to] [--dry-run]` and `stamp`. `downgrade` is added when the spec supports it, and `new` when `include_new=True`. The commands that touch a database act on every hosted schema and name the schema they report on. The commands dispose the engine that `open_engine` returns.
 
-`is_new` is optional. With it, a new database needs no upgrade: `status` reports it as fine and `upgrade` records the expected revision instead of replaying the history, as `upgrade_or_stamp` does. Without it, a database that records no revision is treated as old and every revision runs. Add package specific commands to the returned app as to any Typer app.
+`is_new` is optional. With it, a new schema needs no upgrade: `status` reports it as fine and `upgrade` records the head instead of replaying the history, as `upgrade_or_stamp` does. Without it, a schema that records no revision is treated as old and every revision runs. Add package specific commands to the returned app as to any Typer app.

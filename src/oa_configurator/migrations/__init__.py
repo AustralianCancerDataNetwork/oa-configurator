@@ -17,6 +17,7 @@ from .errors import MigrationError, SchemaRevisionError
 from .runner import (
     BASE,
     HEAD,
+    IsNew,
     Revision,
     RevisionState,
     RevisionStatus,
@@ -35,17 +36,19 @@ from .runner import (
     upgrade_or_stamp,
     validate_chain,
 )
-from .spec import MigrationSpec, version_table_name
+from .spec import MigrationSpec, SpecAtSchema
 
 __all__ = [
     "BASE",
     "HEAD",
+    "IsNew",
     "MigrationError",
     "MigrationSpec",
     "Revision",
     "RevisionState",
     "RevisionStatus",
     "SchemaRevisionError",
+    "SpecAtSchema",
     "UpgradeResult",
     "add_column_if_missing",
     "build_migration_app",
@@ -66,5 +69,4 @@ __all__ = [
     "upgrade",
     "upgrade_or_stamp",
     "validate_chain",
-    "version_table_name",
 ]

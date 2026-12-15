@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
+from sqlalchemy.schema import CreateTable
 
 from oa_configurator import (
     CDMDatabaseConfig,
@@ -16,7 +16,6 @@ from oa_configurator import (
     StackConfig,
     create_db,
     create_tables,
-    physical_schema_of,
 )
 from oa_configurator.migrations import MigrationSpec, current_revision, stamp
 
@@ -214,7 +213,15 @@ def _spec(tmp_path, name: str = "toy") -> MigrationSpec:
     (versions / "0001_first.py").write_text(
         '"""First."""\nrevision = "0001"\ndown_revision = None\n\ndef upgrade() -> None:\n    pass\n'
     )
-    return MigrationSpec(name, versions, f"{name}_version")
+    return MigrationSpec(name, versions, f"{name}_alembic_version")
+
+
+def _revisions(spec: MigrationSpec, bind) -> dict[str | None, str | None]:
+    """The revision recorded in each schema *bind* hosts."""
+    return {
+        spec_at_schema.schema: current_revision(spec_at_schema, bind)
+        for spec_at_schema in spec.at_each_schema(bind)
+    }
 
 
 def _metadata() -> sa.MetaData:
@@ -248,7 +255,7 @@ def test_create_db_records_the_head_of_each_spec(tmp_path):
     create_db(resolved, _metadata(), migrations=[spec])
 
     engine = _database(resolved)
-    assert current_revision(spec, engine) == "0001"
+    assert _revisions(spec, engine) == {None: "0001"}
     engine.dispose()
 
 
@@ -259,7 +266,7 @@ def test_create_db_records_the_head_on_each_database_of_a_split(tmp_path):
     create_db(resolved, _metadata(), migrations=[spec])
 
     primary, vocab = resolved.create_engines()
-    assert current_revision(spec, primary) == current_revision(spec, vocab) == "0001"
+    assert _revisions(spec, primary) == _revisions(spec, vocab) == {None: "0001"}
     primary.dispose()
     vocab.dispose()
 
@@ -273,11 +280,11 @@ def test_create_db_leaves_a_recorded_revision_alone(tmp_path):
     )
     create_db(resolved, _metadata(), migrations=[spec])
     engine = _database(resolved)
-    stamp(spec, engine, "0001")
+    stamp(spec.at_schema(None), engine, "0001")
 
     create_db(resolved, _metadata(), migrations=[spec])
 
-    assert current_revision(spec, engine) == "0001"
+    assert _revisions(spec, engine) == {None: "0001"}
     engine.dispose()
 
 
@@ -289,7 +296,7 @@ def test_create_db_does_not_stamp_a_database_that_already_held_tables(tmp_path):
     create_db(resolved, _metadata(), migrations=[spec])
 
     engine = _database(resolved)
-    assert current_revision(spec, engine) is None
+    assert _revisions(spec, engine) == {None: None}
     engine.dispose()
 
 
@@ -300,12 +307,11 @@ def test_create_db_without_specs_records_nothing(tmp_path):
     create_db(resolved, _metadata())
 
     engine = _database(resolved)
-    assert current_revision(spec, engine) is None
+    assert _revisions(spec, engine) == {None: None}
     engine.dispose()
 
 
-@pytest.mark.duckdb
-def test_create_db_claims_the_schema_a_spec_keeps_its_version_in(tmp_path):
+def _duckdb_resolved(tmp_path) -> ResolvedCDMDatabase:
     stack = StackConfig.for_session(
         connections={
             "main": ConnectionConfig(dialect="duckdb", database_name=str(tmp_path / "store.duckdb"))
@@ -316,14 +322,85 @@ def test_create_db_claims_the_schema_a_spec_keeps_its_version_in(tmp_path):
     )
     resolved = Resolver(stack).resolve_database("test_cdm")
     assert isinstance(resolved, ResolvedCDMDatabase)
-    spec = replace(
-        _spec(tmp_path),
-        version_table_schema=lambda bind: physical_schema_of(bind, schema_tag="bookkeeping"),
-    )
-    claim = SchemaClaim(schema_tag="bookkeeping", physical_schema="bookkeeping")
+    return resolved
 
-    create_db(resolved, _metadata(), schema_claims=[claim], migrations=[spec])
 
-    engine, _ = resolved.create_engines(schema_claims=[claim])
-    assert current_revision(spec, engine) == "0001"
+@pytest.mark.duckdb
+def test_create_db_records_the_head_in_each_schema_it_hosts(tmp_path):
+    resolved = _duckdb_resolved(tmp_path)
+    spec = _spec(tmp_path)
+
+    create_db(resolved, _metadata(), migrations=[spec])
+
+    engine, _ = resolved.create_engines()
+    assert _revisions(spec, engine) == {"cdm": "0001", "vocab": "0001"}
+    inspector = sa.inspect(engine)
+    for schema in ("cdm", "vocab"):
+        assert inspector.has_table(spec.version_table, schema=schema)
     engine.dispose()
+
+
+@pytest.mark.duckdb
+def test_a_failing_stamp_leaves_no_tables(tmp_path, monkeypatch):
+    resolved = _duckdb_resolved(tmp_path)
+
+    def failing(spec_at_schema, bind, revision):
+        raise RuntimeError("cannot stamp")
+
+    monkeypatch.setattr("oa_configurator.migrations.stamp", failing)
+
+    with pytest.raises(RuntimeError, match="cannot stamp"):
+        create_db(resolved, _metadata(), migrations=[_spec(tmp_path)])
+
+    engine, _ = resolved.create_engines()
+    inspector = sa.inspect(engine)
+    assert not inspector.has_table("primary_table", schema="cdm")
+    assert not inspector.has_table("vocab_table", schema="vocab")
+    engine.dispose()
+
+
+@pytest.mark.duckdb
+def test_a_schema_holding_only_a_version_table_can_be_claimed(tmp_path):
+    resolved = _duckdb_resolved(tmp_path)
+    spec = _spec(tmp_path)
+    create_db(resolved, _metadata(), migrations=[spec])
+    engine, _ = resolved.create_engines()
+    with engine.begin() as connection:
+        connection.execute(sa.text("DELETE FROM oa_configurator_provenance.schema_registry"))
+        connection.execute(sa.text('DROP TABLE "cdm"."primary_table"'))
+        connection.execute(sa.text('DROP TABLE "vocab"."vocab_table"'))
+    engine.dispose()
+
+    resolved.create_engines()[0].dispose()
+
+
+@pytest.mark.postgresql
+def test_create_tables_leaves_the_constraints_of_the_metadata_as_it_found_them(pg_db, monkeypatch):
+    """Without the testing plugin's global guard, Postgres' deferred key would leak into SQLite DDL."""
+    monkeypatch.setattr(
+        sa.MetaData,
+        "create_all",
+        getattr(sa.MetaData.create_all, "__wrapped__", sa.MetaData.create_all),
+    )
+    metadata = sa.MetaData()
+    sa.Table(
+        "circular_a",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("b_id", sa.Integer, sa.ForeignKey("primary.circular_b.id", name="fk_a_b")),
+        schema="primary",
+    )
+    sa.Table(
+        "circular_b",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("a_id", sa.Integer, sa.ForeignKey("primary.circular_a.id", name="fk_b_a")),
+        schema="primary",
+    )
+
+    assert pg_db.resolved is not None
+    create_tables(pg_db.connection, list(metadata.tables.values()), resolved=pg_db.resolved)
+
+    sqlite = sqlite_dialect()
+    ddl = [str(CreateTable(table).compile(dialect=sqlite)) for table in metadata.tables.values()]
+    assert all("FOREIGN KEY" in statement for statement in ddl)

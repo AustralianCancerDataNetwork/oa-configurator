@@ -43,6 +43,7 @@ SCHEMA_TRANSLATE_MAP_KEY = "schema_translate_map"
 EXECUTION_OPTION_DATABASE_CONFIG_NAME = "oa_configurator_database_config_name"
 EXECUTION_OPTION_TEST_ONLY = "oa_configurator_test_only"
 EXECUTION_OPTION_ROLE = "oa_configurator_role"
+EXECUTION_OPTION_HOSTED_TAGS = "oa_configurator_hosted_tags"
 
 logger = logging.getLogger(__name__)
 

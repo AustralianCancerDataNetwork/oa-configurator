@@ -1,61 +1,29 @@
-"""Description of one versioned schema: where its revisions live and where its version is stored."""
+"""Description of one versioned schema: where its revisions live and what its version table is called."""
 
 from __future__ import annotations
 
-import hashlib
-import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..domains.resources.sql import Bindable, Role
+from ..domains.resources.schema_registry import (
+    VERSION_TABLE_SUFFIX,
+    hosted_schemas,
+    is_version_table,
+)
+from ..domains.resources.sql import Bindable
+from .errors import MigrationError
 
-__all__ = ["MigrationSpec", "version_table_name"]
-
-_MAX_IDENTIFIER_LENGTH = 63
-
-
-def version_table_name(prefix: str, database_config_name: str, role: Role = Role.PRIMARY) -> str:
-    """Name of the version table that records the revision of one engine of a database entry.
-
-    Parameters
-    ----------
-    prefix : str
-        The package's version table name, for example ``"my_package_alembic_version"``.
-    database_config_name : str
-        The ``[databases.*]`` entry whose revision the table records.
-    role : Role, optional
-        The role the engine was built for, see :func:`role_of`. A vocabulary
-        engine on the same database as the primary engine, logging in as another
-        user, records its own revision.
-
-    Returns
-    -------
-    str
-        ``<prefix>_<slug of the entry name>``, followed by ``__<role>`` for any
-        role other than the primary. It is shortened with a hash of the entry
-        name and role when it would exceed the 63 byte identifier limit.
-    """
-    slug = re.sub(r"[^a-z0-9_]+", "_", database_config_name.lower()).strip("_")
-    suffix = "" if role == Role.PRIMARY else f"__{role.value}"
-    name = f"{prefix}_{slug}{suffix}"
-    if len(name) <= _MAX_IDENTIFIER_LENGTH:
-        return name
-    digest = hashlib.sha1(f"{database_config_name}{suffix}".encode()).hexdigest()[:10]
-    return f"{name[: _MAX_IDENTIFIER_LENGTH - len(digest) - 1]}_{digest}"
-
-
-def _no_schema(bind: Bindable) -> str | None:
-    return None
+__all__ = ["MigrationSpec", "SpecAtSchema"]
 
 
 @dataclass(frozen=True)
 class MigrationSpec:
-    """One versioned schema.
+    """One chain of revisions that versions every schema a package owns.
 
     A consumer ships a directory of revision files and builds one spec. The
-    version table name and schema may depend on the bind, for example when
-    every database keeps its own version table.
+    revision is a fact about a schema, so it is recorded in a version table
+    inside each schema the package's tables live in. Every such schema is
+    gated, upgraded and stamped on its own, see :meth:`at_each_schema`.
 
     Parameters
     ----------
@@ -63,24 +31,64 @@ class MigrationSpec:
         Display name used in messages, for example ``"embedding store"``.
     versions : pathlib.Path
         Directory holding the revision files.
-    version_table : str or Callable[[Bindable], str]
-        Name of the table that records the revision, or a function of the bind.
-    version_table_schema : Callable[[Bindable], str or None]
-        Physical schema of the version table. Resolved by a function, not a
-        schema tag, so a schema that sits beneath ``create_engine`` can use it.
+    version_table : str
+        Name of the table that records the revision, the same in every schema.
+        It is the package's prefix followed by ``_alembic_version``, for
+        example ``"my_package_alembic_version"``, never the bare
+        ``alembic_version``, which another package may use. A dialect without
+        schemas has one namespace, so one table results and no second spec may
+        use the name.
     downgrade : bool
         Whether the consumer supports downgrades. When ``False`` the runner
         refuses to downgrade and the scaffold writes no ``downgrade()``.
+
+    Raises
+    ------
+    MigrationError
+        If *version_table* is not a prefix followed by ``_alembic_version``.
     """
 
     name: str
     versions: Path
-    version_table: str | Callable[[Bindable], str]
-    version_table_schema: Callable[[Bindable], str | None] = _no_schema
+    version_table: str
     downgrade: bool = False
 
-    def table_name(self, bind: Bindable) -> str:
-        """Name of the version table for *bind*."""
-        return (
-            self.version_table if isinstance(self.version_table, str) else self.version_table(bind)
-        )
+    def __post_init__(self) -> None:
+        if not is_version_table(self.version_table):
+            raise MigrationError(
+                f"The {self.name} version table {self.version_table!r} must be the package's "
+                f"prefix followed by {VERSION_TABLE_SUFFIX!r}, because another package may "
+                "use the bare name."
+            )
+
+    def at_schema(self, schema: str | None, tags: frozenset[str] = frozenset()) -> SpecAtSchema:
+        """This spec at one physical *schema*, hosting the schema *tags*."""
+        return SpecAtSchema(self, schema, tags)
+
+    def at_each_schema(self, bind: Bindable) -> tuple[SpecAtSchema, ...]:
+        """This spec at every schema *bind* hosts, see :func:`hosted_schemas`."""
+        return tuple(self.at_schema(schema, tags) for schema, tags in hosted_schemas(bind).items())
+
+
+@dataclass(frozen=True)
+class SpecAtSchema:
+    """A :class:`MigrationSpec` at one physical schema, where its version table lives.
+
+    Attributes
+    ----------
+    spec : MigrationSpec
+    schema : str or None
+        Physical schema holding the version table. ``None`` is the connection's
+        default schema, and the only namespace on a dialect without schemas.
+    tags : frozenset[str]
+        Schema tags hosted in *schema*. Revisions read them through
+        ``revision_extra("hosted_tags")`` to touch only the tables that live there.
+    """
+
+    spec: MigrationSpec
+    schema: str | None
+    tags: frozenset[str]
+
+    def __str__(self) -> str:
+        """Human readable name of the schema for a message."""
+        return f"schema {self.schema!r}" if self.schema is not None else "the default schema"

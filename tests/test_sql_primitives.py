@@ -23,7 +23,7 @@ import sqlalchemy as sa
 import sqlalchemy.orm as so
 from conftest import registry_row as _registry_row
 from sqlalchemy.dialects import registry
-from sqlalchemy.exc import CompileError, InvalidRequestError, SQLAlchemyError
+from sqlalchemy.exc import CompileError, InvalidRequestError, SAWarning, SQLAlchemyError
 from sqlalchemy.schema import AddConstraint, CreateIndex, CreateTable, DropConstraint
 
 from oa_configurator import (
@@ -572,7 +572,7 @@ class TestNormalizedType:
         with engine.begin() as connection:
             connection.exec_driver_sql("CREATE TABLE normalized_type_unknown (a point, b integer)")
         try:
-            with pytest.warns(sa.exc.SAWarning, match="Did not recognize type"):
+            with pytest.warns(SAWarning, match="Did not recognize type"):
                 columns = {
                     column["name"]: column["type"]
                     for column in sa.inspect(engine).get_columns("normalized_type_unknown")

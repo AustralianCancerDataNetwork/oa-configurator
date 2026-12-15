@@ -548,21 +548,19 @@ class TestNormalizedType:
         dialect = registry.load(dialect_name)()
         assert normalized_type(sa.types.NullType(), dialect) == UNRECOGNIZED_TYPE
 
-    def test_declared_and_reflected_types_match_on_sqlite(self):
-        _assert_declared_matches_reflected(sa.create_engine("sqlite://"))
+    @pytest.mark.sqlite
+    def test_declared_and_reflected_types_match_on_sqlite(self, sqlite_db):
+        _assert_declared_matches_reflected(sqlite_db.committing_engine)
 
     @pytest.mark.duckdb
-    @pytest.mark.db_dialect
     def test_declared_and_reflected_types_match_on_duckdb(self, duckdb_db):
         _assert_declared_matches_reflected(duckdb_db.committing_engine)
 
     @pytest.mark.postgresql
-    @pytest.mark.db_dialect
     def test_declared_and_reflected_types_match_on_postgresql(self, pg_db):
         _assert_declared_matches_reflected(pg_db.committing_engine)
 
     @pytest.mark.postgresql
-    @pytest.mark.db_dialect
     def test_reflected_type_unknown_to_sqlalchemy_is_unrecognized(self, pg_db):
         """A column of a database type SQLAlchemy does not know reflects as NullType."""
         engine = pg_db.committing_engine

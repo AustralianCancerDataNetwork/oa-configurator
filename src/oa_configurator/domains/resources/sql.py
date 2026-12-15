@@ -711,3 +711,46 @@ def autocommit_connection(bindable: Engine | Connection) -> Generator[Connection
     finally:
         bind.rollback()
         bind.execution_options(isolation_level=previous_isolation_level)
+
+
+def table_of(model: type) -> sa.Table:
+    """Return the one table an ORM class stores its rows in.
+
+    Parameters
+    ----------
+    model : type
+        An ORM class whose rows live in a single table. This holds for a plain
+        model and for a single-table-inheritance subclass, which shares its
+        parent's table.
+
+    Returns
+    -------
+    sqlalchemy.Table
+        The table, typed as a table so that ``.c``, ``.schema`` and
+        ``.primary_key`` need no cast.
+
+    Raises
+    ------
+    TypeError
+        If *model* is not an ORM class, or if its rows span several tables, as
+        for a joined-inheritance subclass (parent table joined with its own).
+
+    Notes
+    -----
+    The table is read from the mapper, not from ``__table__``. For a
+    joined-inheritance subclass ``__table__`` is only the subclass's own table,
+    and an unmapped class may carry a ``__table__`` that no mapper uses. For
+    plain models and single-table subclasses the result is the same object as
+    ``__table__``, so schema and ``schema_translate_map`` behaviour are
+    unchanged.
+    """
+    mapper = sa.inspect(model, raiseerr=False)
+    if mapper is None:
+        raise TypeError(f"{model.__qualname__} is not a mapped ORM class")
+    table = mapper.persist_selectable
+    if not isinstance(table, sa.Table):
+        raise TypeError(
+            f"{model.__qualname__} stores its rows in a {type(table).__name__} "
+            "of several tables, not in a single table"
+        )
+    return table

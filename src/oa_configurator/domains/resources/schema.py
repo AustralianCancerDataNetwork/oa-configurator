@@ -22,12 +22,14 @@ from ...sensitive import Secret, SecretSafeBaseModel
 from .schema_registry import (
     _SCHEMA_PROVENANCE_SCHEMA,
     CrossDatabaseStatementError,
+    SchemaRegistryAccessError,
     UnregisteredSchemaTagError,
     _check_schema_claim,
     _ensure_schema_registry_table,
     _guard_schema_provenance,
     _lock_schema_registry,
     _register_schema_claim,
+    is_insufficient_privilege,
     physical_schema_of,
 )
 from .sql import (
@@ -40,6 +42,7 @@ from .sql import (
     _profile_for,
     connection_key,
     ensure_schema,
+    fold_schema_name,
     is_ephemeral_url,
     requires_host,
     schema_if_supported,
@@ -658,9 +661,19 @@ def _process_schema_claims(
                         )
                 if transaction is not None:
                     transaction.commit()
-        except BaseException:
+        except BaseException as exc:
             if transaction is not None:
                 transaction.rollback()
+            if register_claims and is_insufficient_privilege(exc):
+                schemas = sorted({str(claim.physical_schema or "default") for claim in claims})
+                raise SchemaRegistryAccessError(
+                    f"Database entry {database_config_name!r} cannot register schema(s) "
+                    f"{', '.join(schemas)} on {engine.url.host or ''}/{engine.url.database}: user "
+                    f"{engine.url.username!r} lacks a privilege ({str(exc.orig).splitlines()[0]}). A connection "
+                    "that registers claims needs write access to the schema registry. A "
+                    "vocab_connection that uses another user than the primary connection "
+                    "needs that access too. Grant it, or give both connections the same user."
+                ) from exc
             raise
     return translate_map
 
@@ -1335,13 +1348,10 @@ class ResolvedDatabase:
                 "Foreign-key feasibility requires an explicit schema name for this dialect; "
                 f"got from_tag={from_tag!r} -> {from_schema!r}, to_tag={to_tag!r} -> {to_schema!r}."
             )
-        if self.connection_for_schema_tag(from_tag).dialect_name == Dialect.DUCKDB:
-            # DuckDB folds unquoted *and* quoted identifiers to lowercase
-            # (ASCII letters only), so two differently-cased spellings of
-            # the same schema name are the same schema to DuckDB.
-            fold = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-            return from_schema.translate(fold) == to_schema.translate(fold)
-        return from_schema == to_schema
+        dialect_name = self.connection_for_schema_tag(from_tag).dialect_name
+        return fold_schema_name(from_schema, dialect_name) == fold_schema_name(
+            to_schema, dialect_name
+        )
 
     def tags_share_a_transaction(self, *schema_tags: Role | str) -> bool:
         """Can one transaction cover statements against all of *schema_tags*?

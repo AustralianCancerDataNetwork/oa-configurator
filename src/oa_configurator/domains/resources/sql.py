@@ -15,6 +15,7 @@ import ipaddress
 import logging
 import re
 import socket
+import string
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -134,6 +135,10 @@ class DialectProfile:
         same physical database. False for a dialect that rejects such a
         key outright, even though two distinct logical tags may still
         share one physical schema and need no cross-schema key at all.
+    folds_schema_names : bool
+        Whether the dialect folds schema names to lowercase, quoted or not,
+        so that differently cased spellings name one schema. Only ASCII
+        letters are folded.
     """
 
     system_schemas: frozenset[str]
@@ -144,7 +149,10 @@ class DialectProfile:
     reflected_type_names: dict[str, str] = field(default_factory=dict)
     schema_names_are_catalog_qualified: bool = False
     supports_cross_schema_fks: bool = True
+    folds_schema_names: bool = False
 
+
+_ASCII_LOWERCASE: Final = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 _DIALECT_PROFILES: dict[str, DialectProfile] = {
     Dialect.POSTGRESQL: DialectProfile(
@@ -186,6 +194,7 @@ _DIALECT_PROFILES: dict[str, DialectProfile] = {
         },
         schema_names_are_catalog_qualified=True,
         supports_cross_schema_fks=False,
+        folds_schema_names=True,
     ),
 }
 
@@ -477,6 +486,21 @@ def default_schema(bindable: Bindable | str) -> str | None:
     """
     dialect_name = bindable if isinstance(bindable, str) else _as_bind(bindable).dialect.name
     return _profile_for(dialect_name).default_schema
+
+
+def fold_schema_name(schema: str, dialect_name: str) -> str:
+    """*schema* as the dialect identifies it, so equal results name one schema.
+
+    Parameters
+    ----------
+    schema : str
+        A physical schema name.
+    dialect_name : str
+        Dialect name, such as "duckdb".
+    """
+    if not _profile_for(dialect_name).folds_schema_names:
+        return schema
+    return schema.translate(_ASCII_LOWERCASE)
 
 
 def schema_if_supported(physical_schema: str | None, bindable: Bindable | str) -> str | None:

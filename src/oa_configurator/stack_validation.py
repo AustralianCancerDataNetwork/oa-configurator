@@ -22,12 +22,15 @@ An allowed topology is one these rules do not reject.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .domains.resources.sql import (
+    Role,
     default_schema,
+    fold_schema_name,
     is_ephemeral_url,
     supports_schemas,
     system_schemas,
@@ -38,13 +41,13 @@ if TYPE_CHECKING:
     from .domains.resources.schema import ConnectionConfig, DatabaseConfig
     from .stack_config import StackConfig
 
-__all__ = ["Place", "database_places", "validate_stack"]
+__all__ = ["SchemaOfDatabase", "database_schemas", "validate_stack"]
 
 _MAX_SCHEMA_BYTES = 63
 
 
 @dataclass(frozen=True)
-class Place:
+class SchemaOfDatabase:
     """One schema of one physical database.
 
     Attributes
@@ -60,7 +63,7 @@ class Place:
     schema: str | None
 
     def describe(self) -> str:
-        """Human readable name of this place for an error message."""
+        """Human readable name of this schema for an error message."""
         where = f"schema {self.schema!r}" if self.schema is not None else "the default schema"
         return f"{where} of {self.database}"
 
@@ -87,7 +90,7 @@ def validate_stack(stack: StackConfig) -> None:
             check_schemas_supported,
             check_schema_names_usable,
             check_test_connections_are_not_production,
-            check_places_are_unique,
+            check_schemas_are_unique,
             check_vector_stores_have_their_own_entry,
             check_connection_entries_are_distinct,
         ):
@@ -177,21 +180,26 @@ def check_schema_names_usable(stack: StackConfig) -> Iterator[str]:
 # placement
 
 
-def database_places(stack: StackConfig, database: DatabaseConfig) -> set[Place]:
-    """Every place the roles of *database* land on.
+def database_schemas(
+    stack: StackConfig, database: DatabaseConfig
+) -> dict[SchemaOfDatabase, set[Role]]:
+    """Every schema of a physical database that the roles of *database* land on, with those roles.
 
-    Ephemeral connections have no place, since each one is a database of its own.
+    Ephemeral connections have no such schema, since each one is a database of its own.
     """
-    places: set[Place] = set()
-    for connection_name, schema in database.role_placements().values():
+    schemas: dict[SchemaOfDatabase, set[Role]] = {}
+    for role, (connection_name, schema) in database.role_placements().items():
         connection = stack.connections.get(connection_name)
         if connection is None or is_ephemeral_url(connection.safe_url()):
             continue
-        places.add(Place(connection.physical_key(), _effective_schema(connection, schema)))
-    return places
+        schema_of_database = SchemaOfDatabase(
+            connection.physical_key(), _effective_schema(connection, schema)
+        )
+        schemas.setdefault(schema_of_database, set()).add(role)
+    return schemas
 
 
-def check_places_are_unique(stack: StackConfig) -> Iterator[str]:
+def check_schemas_are_unique(stack: StackConfig) -> Iterator[str]:
     """No two database entries land on one schema of one physical database.
 
     Table names are defined in code, not in the config, so the config cannot
@@ -200,30 +208,27 @@ def check_places_are_unique(stack: StackConfig) -> Iterator[str]:
     by name without comparing columns, and the clash only surfaces later as a
     failing query. Entries are therefore kept in schemas of their own.
 
-    Rejected, when they land on the same schema of the same database:
-
-    - two CDM entries
-    - a CDM entry and the generic entry that backs a vector store
-    - two generic entries
-    - the vocab role of one entry and the primary role of another
-
-    Allowed, since they belong to one entry:
-
-    - the primary, vocab and results roles of a single CDM entry
+    Several entries may share a schema only when each uses it for its vocab
+    role alone, since vocabulary tables are the same in every CDM. The roles
+    of a single entry may share a schema. Every other sharing is rejected,
+    including a vocab role against another entry's primary or results role,
+    a CDM entry against a generic entry, and two generic entries.
     """
-    owner_of: dict[Place, str] = {}
-    reported: set[tuple[str, str]] = set()
+    claimants: dict[SchemaOfDatabase, dict[str, set[Role]]] = {}
     for name, database in stack.databases.items():
-        for place in database_places(stack, database):
-            first = owner_of.setdefault(place, name)
-            if first != name and (first, name) not in reported:
-                reported.add((first, name))
-                yield (
-                    f"{database.section}.{first} and {database.section}.{name} both place "
-                    f"tables in {place.describe()}. Entries cannot share a schema, because "
-                    "table names are defined in code and cannot be guaranteed unique. Give "
-                    "one entry its own schema or its own database."
-                )
+        for schema, roles in database_schemas(stack, database).items():
+            claimants.setdefault(schema, {})[name] = roles
+    for schema, claims in claimants.items():
+        for first, second in itertools.combinations(claims, 2):
+            if claims[first] == claims[second] == {Role.VOCAB}:
+                continue
+            section = stack.databases[first].section
+            yield (
+                f"{section}.{first} and {section}.{second} both place "
+                f"tables in {schema.describe()}. Entries cannot share a schema, because "
+                "table names are defined in code and cannot be guaranteed unique. Give "
+                "one entry its own schema or its own database."
+            )
 
 
 def check_vector_stores_have_their_own_entry(stack: StackConfig) -> Iterator[str]:
@@ -297,7 +302,8 @@ def _persistent(stack: StackConfig):
 
 
 def _effective_schema(connection: ConnectionConfig, schema: str | None) -> str | None:
-    """*schema* as the database sees it: the dialect default when unset, None without schemas."""
+    """*schema* as the database identifies it: the dialect default when unset, None without schemas."""
     if not supports_schemas(connection.dialect_name):
         return None
-    return schema if schema is not None else default_schema(connection.dialect_name)
+    effective = schema if schema is not None else default_schema(connection.dialect_name)
+    return None if effective is None else fold_schema_name(effective, connection.dialect_name)

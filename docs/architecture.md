@@ -241,15 +241,16 @@ Everything not listed is rejected.
 | split CDM, `vocab_connection` on another database | yes | yes | yes |
 | several CDM entries on one connection, all schemas different | yes | yes | no |
 | several CDM entries sharing one `vocab_connection`, vocab schemas different | yes | yes | no |
+| several CDM entries using one shared vocab schema, set or unset | yes | yes | no |
 | a CDM entry whose `vocab_connection` is another entry's connection, schemas different | yes | yes | no |
 | a CDM entry and a generic entry on one connection, schemas different | yes | yes | no |
 | several vector stores on one connection, schemas different | yes | yes | no |
-| two entries in one schema of one database, including both unset | no | no | no |
+| two entries in any other shared schema, including both unset | no | no | no |
 | two vector stores backed by one database entry | no | no | no |
 | two connection entries with the same database and user | no | no | no |
 | a `test_only` connection on a production database | no | no | no |
 
-No two database entries may share a schema. Table names are defined in code, so the config cannot show that two entries would not create a table of the same name, and the database does not catch it either: `create_all` skips an existing table by name without comparing columns, and the clash only surfaces later as a failing query. Give one entry its own schema or its own database. SQLite has no schemas, so it holds one entry per database file. Two entries on in-memory databases never share a place, because each connection is a database of its own.
+No two database entries may share a schema, except a schema that every entry using it uses only for its vocab role. Vocabulary tables are the same in every CDM, so such a schema is one shared vocabulary. Table names are defined in code, so the config cannot show that two entries would not create a table of the same name, and the database does not catch it either: `create_all` skips an existing table by name without comparing columns, and the clash only surfaces later as a failing query. Give one entry its own schema or its own database. DuckDB folds schema names to lowercase, so `CDM` and `cdm`, or `MAIN` and an unset schema, are one schema there. Postgres compares schema names as written. SQLite has no schemas, so it holds one entry per database file. Two entries on in-memory databases never share a schema, because each connection is a database of its own.
 
 ### Where the user decides
 
@@ -265,6 +266,8 @@ No two database entries may share a schema. Table names are defined in code, so 
 | schema registry rows | no |
 
 A CDM entry whose `vocab_connection` addresses the same database as another user gets two engines, so queries across roles run in Python. oa-configurator logs one info line saying so. Using the same user in both connections gives one engine.
+
+Each engine registers its schema claims in the schema registry of its database, and creates a missing schema. A vocab connection with a user other than the primary connection's therefore needs write access to the registry. Without that access, building the engines raises `SchemaRegistryAccessError`, which names the entry, the user and the schemas.
 
 !!! note
     - Registry rows are stored in, and scoped by, the database itself; how a connection entry spells the host doesn’t affect them.

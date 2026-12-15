@@ -5,6 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import pytest
+from sqlalchemy.exc import ProgrammingError
+
 from oa_configurator import (
     CDMDatabaseConfig,
     ConnectionConfig,
@@ -12,8 +15,11 @@ from oa_configurator import (
     ResolvedCDMDatabase,
     Resolver,
     Role,
+    SchemaClaim,
+    SchemaRegistryAccessError,
     StackConfig,
 )
+from oa_configurator.domains.resources import schema as schema_module
 from oa_configurator.domains.resources.schema import ResolvedConnection
 
 
@@ -143,3 +149,41 @@ class TestCreateEngines:
             resolved.connection_for_schema_tag(Role.PRIMARY).physical_identity()
             != resolved.connection_for_schema_tag(Role.VOCAB).physical_identity()
         )
+
+
+class TestRegistryAccess:
+    @pytest.mark.duckdb
+    def test_a_login_that_cannot_write_the_registry_is_told_so(self, monkeypatch, duckdb_db):
+        class Denied(Exception):
+            sqlstate = "42501"
+
+        def deny(*args: Any, **kwargs: Any) -> None:
+            raise ProgrammingError("INSERT", {}, Denied("permission denied for schema reg"))
+
+        monkeypatch.setattr(schema_module, "_register_schema_claim", deny)
+
+        with pytest.raises(SchemaRegistryAccessError) as caught:
+            schema_module._process_schema_claims(
+                duckdb_db.committing_engine,
+                [SchemaClaim(schema_tag="cdm", physical_schema="cdm_schema")],
+                database_config_name="my_cdm",
+            )
+
+        message = str(caught.value)
+        assert "'my_cdm'" in message and "cdm_schema" in message
+        assert "permission denied for schema reg" in message
+        assert "write access to the schema registry" in message
+
+    @pytest.mark.duckdb
+    def test_any_other_database_error_is_left_alone(self, monkeypatch, duckdb_db):
+        def fail(*args: Any, **kwargs: Any) -> None:
+            raise ProgrammingError("INSERT", {}, Exception("syntax"))
+
+        monkeypatch.setattr(schema_module, "_register_schema_claim", fail)
+
+        with pytest.raises(ProgrammingError):
+            schema_module._process_schema_claims(
+                duckdb_db.committing_engine,
+                [SchemaClaim(schema_tag="cdm", physical_schema="cdm_schema")],
+                database_config_name="my_cdm",
+            )

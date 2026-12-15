@@ -112,6 +112,47 @@ class TestAllowedTopologies:
             },
         )
 
+    def test_several_cdm_entries_sharing_one_vocab_schema(self, schema_dialect, tmp_path):
+        build(
+            {
+                "a": connection(schema_dialect, tmp_path, "a"),
+                "b": connection(schema_dialect, tmp_path, "b"),
+                "v": connection(schema_dialect, tmp_path, "vocab"),
+            },
+            {
+                "cdm_a": CDMDatabaseConfig(
+                    connection="a", vocab_connection="v", cdm_schema="a", vocab_schema="vocab"
+                ),
+                "cdm_b": CDMDatabaseConfig(
+                    connection="b", vocab_connection="v", cdm_schema="b", vocab_schema="vocab"
+                ),
+            },
+        )
+
+    def test_several_cdm_entries_sharing_the_default_schema_of_a_vocab_connection(
+        self, schema_dialect, tmp_path
+    ):
+        build(
+            {
+                "a": connection(schema_dialect, tmp_path, "a"),
+                "b": connection(schema_dialect, tmp_path, "b"),
+                "v": connection(schema_dialect, tmp_path, "vocab"),
+            },
+            {
+                "cdm_a": CDMDatabaseConfig(connection="a", vocab_connection="v"),
+                "cdm_b": CDMDatabaseConfig(connection="b", vocab_connection="v"),
+            },
+        )
+
+    def test_schema_names_that_differ_in_case_on_postgres(self, tmp_path):
+        build(
+            {"c": connection("postgresql", tmp_path)},
+            {
+                "x": GenericDatabaseConfig(connection="c", schema_name="CDM"),
+                "y": GenericDatabaseConfig(connection="c", schema_name="cdm"),
+            },
+        )
+
     def test_a_vocab_connection_that_is_another_entrys_connection_needs_no_warning(
         self, schema_dialect, tmp_path, caplog
     ):
@@ -164,7 +205,7 @@ class TestAllowedTopologies:
             {},
         )
 
-    def test_two_entries_on_ephemeral_databases_never_share_a_place(self):
+    def test_two_entries_on_ephemeral_databases_never_share_a_schema(self):
         memory = {"dialect": Dialect.SQLITE, "database_name": ":memory:"}
         build(
             {"a": ConnectionConfig(**memory), "b": ConnectionConfig(**memory)},
@@ -259,35 +300,31 @@ class TestRejectedTopologies:
                 },
             )
 
-    def test_two_entries_sharing_a_vocab_connection_without_naming_a_vocab_schema(self, tmp_path):
+    def test_a_vocab_schema_shared_with_another_entrys_results_schema(self, tmp_path):
         with pytest.raises(ValueError, match=PLACEMENT_CLASH):
             build(
                 {
                     "p1": connection("postgresql", tmp_path, "d1"),
-                    "p2": connection("postgresql", tmp_path, "d2"),
-                    "v": connection("postgresql", tmp_path, "vocab"),
-                },
-                {
-                    "a": CDMDatabaseConfig(connection="p1", vocab_connection="v"),
-                    "b": CDMDatabaseConfig(connection="p2", vocab_connection="v"),
-                },
-            )
-
-    def test_two_entries_sharing_a_vocab_connection_and_vocab_schema(self, tmp_path):
-        with pytest.raises(ValueError, match=PLACEMENT_CLASH):
-            build(
-                {
-                    "p1": connection("postgresql", tmp_path, "d1"),
-                    "p2": connection("postgresql", tmp_path, "d2"),
                     "v": connection("postgresql", tmp_path, "vocab"),
                 },
                 {
                     "a": CDMDatabaseConfig(
-                        connection="p1", vocab_connection="v", cdm_schema="a", vocab_schema="vocab"
+                        connection="p1", vocab_connection="v", cdm_schema="a", vocab_schema="shared"
                     ),
-                    "b": CDMDatabaseConfig(
-                        connection="p2", vocab_connection="v", cdm_schema="b", vocab_schema="vocab"
-                    ),
+                    "b": CDMDatabaseConfig(connection="v", cdm_schema="b", results_schema="shared"),
+                },
+            )
+
+    @pytest.mark.parametrize(
+        ("first", "second"), [("CDM", "cdm"), ("MAIN", None)], ids=["cased", "default"]
+    )
+    def test_schema_names_that_duckdb_folds_to_one_schema(self, tmp_path, first, second):
+        with pytest.raises(ValueError, match=PLACEMENT_CLASH):
+            build(
+                {"c": connection("duckdb", tmp_path)},
+                {
+                    "x": GenericDatabaseConfig(connection="c", schema_name=first),
+                    "y": GenericDatabaseConfig(connection="c", schema_name=second),
                 },
             )
 

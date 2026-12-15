@@ -29,7 +29,7 @@ from typer.core import TyperGroup
 from .cli_support import (
     _build_entry_params,
     _list_tools,
-    _refuse_duplicate_tool,
+    _refuse_unusable_entry_point,
     _remove_tool,
     _save_stack_config_or_exit,
 )
@@ -181,16 +181,20 @@ def _build_package_command(ep_name: str, cls: type[PackageConfigBase]) -> Any:
                 f"--set targets {sorted(clash)}, also given as a flag. Use one or the other."
             )
         set_dict.update(parsed)
-        _refuse_duplicate_tool(cls.tool_name, "Could not configure.")
+        _refuse_unusable_entry_point(ep_name, cls)
         cls.run_configure(set_dict, interactive=not set_dict)
 
     # Typer reads this callback's parameters from __signature__, built per package at runtime.
     callback.__signature__ = inspect.Signature(params)  # ty: ignore[unresolved-attribute]
     callback.__annotations__ = {p.name: p.annotation for p in params}
     command_app = typer.Typer(add_completion=False)
-    command_app.command(ep_name, help=f"Configure {cls.tool_name} settings in config.toml.")(
-        callback
-    )
+    command_app.command(
+        ep_name,
+        help=(
+            f"Configure {cls.tool_name} settings in config.toml. At a prompt, Enter keeps "
+            "the current value and typing None removes it."
+        ),
+    )(callback)
     return typer.main.get_command(command_app)
 
 

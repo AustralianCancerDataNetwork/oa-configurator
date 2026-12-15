@@ -1043,7 +1043,9 @@ class TestRunConfigurePackage:
 
         DemoConfig.run_configure({}, interactive=True)
 
-        assert any(label.endswith("[Enter = first_value]") for label in seen_labels)
+        assert any(
+            label.endswith("[Enter = first_value, type None to unset]") for label in seen_labels
+        )
         config = load_stack_config(isolated_config)
         assert config.tools["demo_tool"]["backend"] == "second_value"
 
@@ -1611,12 +1613,107 @@ class TestPrune:
         assert "Nothing to prune" in result.output
 
 
+class _FakeEP:
+    """An entry point whose class is only imported when it is loaded."""
+
+    def __init__(self, name, value, target=None, error=None):
+        self.name = name
+        self.value = value
+        self._target = target
+        self._error = error
+
+    def load(self):
+        if self._error is not None:
+            raise self._error
+        return self._target
+
+
+@pytest.fixture
+def entry_points(monkeypatch):
+    """Install the given entry points for ``configure`` and its refusals."""
+    from oa_configurator import cli_support
+
+    def install(*eps):
+        for module in (cli, cli_support):
+            monkeypatch.setattr(module, "package_entry_points", lambda: list(eps))
+
+    return install
+
+
+class TestConfigureEntryPoints:
+    """``configure <name>`` imports only the entry point called ``<name>``."""
+
+    def test_a_broken_plugin_does_not_stop_configuring_another_package(
+        self, isolated_config, entry_points
+    ):
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                connections={
+                    "db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                },
+                databases={"cdm_db": CDMDatabaseConfig(connection="db")},
+            ),
+        )
+        entry_points(
+            _FakeEP("broken_tool", "broken:Config", error=RuntimeError("boom")),
+            _FakeEP("demo_tool", "demo:DemoConfig", DemoConfig),
+        )
+
+        result = runner.invoke(
+            cli.app, ["configure", "demo_tool", "--cdm-db", "cdm_db", "--backend", "custom"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert load_stack_config(isolated_config).tools["demo_tool"]["backend"] == "custom"
+
+    def test_a_broken_package_that_is_being_configured_still_fails(
+        self, isolated_config, entry_points
+    ):
+        _seed(isolated_config, StackConfig.for_session())
+        entry_points(_FakeEP("broken_tool", "broken:Config", error=RuntimeError("boom")))
+
+        result = runner.invoke(cli.app, ["configure", "broken_tool"])
+
+        assert result.exit_code != 0
+        assert isinstance(result.exception, RuntimeError)
+
+    def test_an_entry_point_named_differently_from_its_tool_is_refused(
+        self, isolated_config, entry_points
+    ):
+        _seed(isolated_config, StackConfig.for_session())
+        entry_points(_FakeEP("other_name", "demo:DemoConfig", DemoConfig))
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(cli.app, ["configure", "other_name", "--backend", "custom"])
+
+        assert result.exit_code == 1
+        assert "other_name" in result.output
+        assert "demo_tool" in result.output
+        assert isolated_config.read_bytes() == before
+
+    def test_a_name_registered_twice_names_both_packages_and_changes_nothing(
+        self, isolated_config, entry_points
+    ):
+        _seed(isolated_config, StackConfig.for_session())
+        entry_points(
+            _FakeEP("demo_tool", "pkg_a.config:DemoConfig", DemoConfig),
+            _FakeEP("demo_tool", "pkg_b.config:DemoConfig", DemoConfig),
+        )
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(cli.app, ["configure", "demo_tool", "--backend", "custom"])
+
+        assert result.exit_code == 1
+        assert "pkg_a.config:DemoConfig" in result.output
+        assert "pkg_b.config:DemoConfig" in result.output
+        assert isolated_config.read_bytes() == before
+
+
 class TestDuplicateToolName:
     """Two packages registering one tool name make that section ambiguous."""
 
-    @pytest.fixture
-    def duplicated(self, isolated_config, monkeypatch):
-        from oa_configurator import cli_support
+    def test_prune_leaves_the_ambiguous_section_untouched(self, isolated_config, monkeypatch):
         from oa_configurator.references import DiscoveryProblem, DiscoveryProblemKind
 
         problem = DiscoveryProblem(
@@ -1624,40 +1721,46 @@ class TestDuplicateToolName:
             "demo_tool",
             "pkg_a.config.DemoConfig, pkg_b.config.DemoConfig",
         )
-        for module in (cli, cli_support):
-            monkeypatch.setattr(module, "discover_package_configs", lambda: ({}, (problem,)))
+        monkeypatch.setattr(cli, "discover_package_configs", lambda: ({}, (problem,)))
         _seed(
             isolated_config,
             StackConfig.for_session(tools={"demo_tool": {"backend": "b", "legacy": "x"}}),
         )
-        return isolated_config
-
-    def test_prune_leaves_the_ambiguous_section_untouched(self, duplicated):
-        before = duplicated.read_bytes()
+        before = isolated_config.read_bytes()
 
         result = runner.invoke(cli.app, ["prune", "--apply"])
 
         assert result.exit_code == 0, result.output
         assert "duplicate_name" in result.output
         assert "Nothing to prune" in result.output
-        assert duplicated.read_bytes() == before
+        assert isolated_config.read_bytes() == before
 
-    def test_configure_names_both_packages_and_changes_nothing(self, duplicated, monkeypatch):
-        class FakeEP:
-            name = "demo_tool"
 
-            def load(self):
-                return DemoConfig
+class TestPruneWithABrokenPlugin:
+    def test_prune_reports_the_plugin_and_leaves_its_section_untouched(
+        self, isolated_config, monkeypatch
+    ):
+        from oa_configurator import references
 
-        monkeypatch.setattr(cli, "package_entry_points", lambda: [FakeEP()])
-        before = duplicated.read_bytes()
+        monkeypatch.setattr(
+            references,
+            "package_entry_points",
+            lambda: [_FakeEP("broken_tool", "broken:Config", error=RuntimeError("boom"))],
+        )
+        _seed(
+            isolated_config,
+            StackConfig.for_session(tools={"broken_tool": {"anything": 1}}),
+        )
+        before = isolated_config.read_bytes()
 
-        result = runner.invoke(cli.app, ["configure", "demo_tool", "--backend", "custom"])
+        result = runner.invoke(cli.app, ["prune", "--apply"])
 
-        assert result.exit_code == 1
-        assert "pkg_a.config.DemoConfig" in result.output
-        assert "pkg_b.config.DemoConfig" in result.output
-        assert duplicated.read_bytes() == before
+        assert result.exit_code == 0, result.output
+        assert "broken_tool" in result.output
+        assert "broken_import" in result.output
+        assert "RuntimeError" in result.output
+        assert "boom" not in result.output
+        assert isolated_config.read_bytes() == before
 
 
 class TestStaleDraft:

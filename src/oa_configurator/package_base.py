@@ -37,11 +37,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from enum import Enum
 from importlib.metadata import EntryPoints, entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
-from pydantic import ValidationError
+from pydantic import AliasChoices, AliasPath, ValidationError
 from pydantic.fields import FieldInfo
 from pydantic_core import ErrorDetails, PydanticUndefined
 
@@ -128,33 +129,49 @@ class StackConfigInvalidError(_SanitizedValidationErrorMixin, ConfigurationError
         super().__init__(f"Invalid stack config {path}: " + self._sanitize(validation_error))
 
 
+class _Reply(Enum):
+    """A prompt answer that stands for an action and not for a value.
+
+    The member value is the text typed to give the reply.
+    """
+
+    KEEP = ""
+    UNSET = "None"
+
+
+def _parse_reply(raw: str) -> _Reply | None:
+    """Return the reply *raw* stands for, or ``None`` when it is a value."""
+    try:
+        return _Reply(raw.strip())
+    except ValueError:
+        return None
+
+
 def _enter_hint(stored: object, info: FieldInfo) -> str:
     """Return the prompt suffix naming what Enter leaves in effect.
 
-    A sensitive field never shows its value.
+    A stored value also names the text that unsets it. A sensitive field never
+    shows its value.
     """
     if stored is not None:
-        value = stored
-    elif info.default is not PydanticUndefined and info.default is not None:
-        value = info.default
-    else:
-        return ""
-    if is_sensitive(info):
-        return "  [Enter = keep]"
-    return f"  [Enter = {value}]"
+        value = "keep" if is_sensitive(info) else stored
+        return f"  [Enter = {value}, type {_Reply.UNSET.value} to unset]"
+    if info.default is not PydanticUndefined and info.default is not None:
+        return "  [Enter = keep]" if is_sensitive(info) else f"  [Enter = {info.default}]"
+    return ""
 
 
-def _prompt_optional_bool(label: str, hint: str) -> bool | None:
-    """Ask a yes/no question where Enter answers ``None`` (leave unchanged)."""
+def _prompt_optional_bool(label: str, hint: str) -> bool | _Reply:
+    """Ask a yes/no question where Enter answers ``KEEP`` and ``None`` answers ``UNSET``."""
     import click
     import typer
 
     while True:
-        raw = typer.prompt(f"{label} (y/n){hint}", default="", show_default=False).strip()
-        if not raw:
-            return None
+        raw = typer.prompt(f"{label} (y/n){hint}", default="", show_default=False)
+        if (reply := _parse_reply(raw)) is not None:
+            return reply
         try:
-            return bool(click.BOOL.convert(raw, None, None))
+            return bool(click.BOOL.convert(raw.strip(), None, None))
         except click.BadParameter:
             typer.echo("Answer y or n, or press Enter to leave it unchanged.")
 
@@ -236,25 +253,88 @@ class PackageConfigBase(SecretSafeBaseModel):
         """Serialize only the fields that were supplied, not ones filled by defaults."""
         return self.model_dump(exclude_none=True, include=set(self.model_fields_set))
 
+    @staticmethod
+    def _aliases(info: FieldInfo) -> tuple[str, ...]:
+        """Return the stored keys a field's aliases read from, in reading order.
+
+        These are each choice of a ``validation_alias`` and the ``alias``. An
+        ``AliasPath`` contributes its first key.
+        """
+        validation_alias = info.validation_alias
+        choices = (
+            validation_alias.choices
+            if isinstance(validation_alias, AliasChoices)
+            else [validation_alias]
+        )
+        keys: list[str] = []
+        for choice in (*choices, info.alias):
+            key = choice.path[0] if isinstance(choice, AliasPath) else choice
+            if isinstance(key, str) and key not in keys:
+                keys.append(key)
+        return tuple(keys)
+
+    @classmethod
+    def _accepted_names(cls, name: str, info: FieldInfo) -> tuple[str, ...]:
+        """Return the stored keys the field *name* is read from, in reading order.
+
+        These are the field's aliases followed by the field name.
+        """
+        aliases = cls._aliases(info)
+        return aliases if name in aliases else (*aliases, name)
+
+    @classmethod
+    def _stored_key(cls, name: str, info: FieldInfo) -> str:
+        """Return the key the field *name* is stored under.
+
+        This is the field name where the model reads it, and the first alias
+        otherwise, so a saved section always validates back to the same value.
+        """
+        aliases = cls._aliases(info)
+        config = cls.model_config
+        reads_name = (
+            not aliases
+            or name in aliases
+            or config.get("validate_by_name")
+            or config.get("populate_by_name")
+        )
+        return name if reads_name else aliases[0]
+
     @classmethod
     def unknown_keys(cls, config: StackConfig) -> tuple[str, ...]:
         """Return the stored ``[tools.<tool_name>]`` keys this class has no field for."""
         section = config.tools.get(cls.tool_name, {})
-        return tuple(sorted(set(section) - set(cls.model_fields)))
+        known = {
+            key
+            for name, info in cls.model_fields.items()
+            for key in cls._accepted_names(name, info)
+        }
+        return tuple(sorted(set(section) - known))
+
+    @classmethod
+    def _stored_form(cls, values: Mapping[str, Any]) -> dict[str, Any]:
+        """Return *values*, keyed by field name, keyed by the names they are stored under."""
+        fields = cls.model_fields
+        return {
+            cls._stored_key(name, fields[name]) if name in fields else name: value
+            for name, value in values.items()
+        }
 
     @classmethod
     def commit_section(cls, config: StackConfig, values: Mapping[str, Any]) -> Self:
         """Store *values* in *config* and validate, keeping unknown stored keys.
 
-        Known fields are replaced by the normalized explicit values. Keys the
-        class does not declare are carried over unchanged. *config* is
-        modified in place.
+        Known fields are replaced by the normalized explicit values, stored
+        under the name the model reads them from. Keys the class does not
+        declare are carried over unchanged. *config* is modified in place.
         """
         section = config.tools.get(cls.tool_name, {})
         unknown = {key: section[key] for key in cls.unknown_keys(config)}
-        config.tools[cls.tool_name] = {**unknown, **values}
+        config.tools[cls.tool_name] = {**unknown, **cls._stored_form(values)}
         validated = cls.validate_candidate(config)
-        config.tools[cls.tool_name] = {**unknown, **validated.to_explicit_dict()}
+        config.tools[cls.tool_name] = {
+            **unknown,
+            **cls._stored_form(validated.to_explicit_dict()),
+        }
         return validated
 
     @classmethod
@@ -360,7 +440,10 @@ class PackageConfigBase(SecretSafeBaseModel):
         missing_required: list[str] = []
         for field_name, info in cls.model_fields.items():
             nested = _nested_ref(info)
-            stored = section.get(field_name)
+            stored = next(
+                (section[key] for key in cls._accepted_names(field_name, info) if key in section),
+                None,
+            )
             raw_set = set_dict.get(field_name)
 
             if isinstance(raw_set, dict) and nested is not None:
@@ -428,18 +511,19 @@ class PackageConfigBase(SecretSafeBaseModel):
                 answer = _prompt_optional_bool(
                     info.description or field_name, _enter_hint(stored, info)
                 )
-                if answer is not None:
+                if isinstance(answer, bool):
                     extra[field_name] = answer
-                elif stored is not None:
+                elif answer is _Reply.KEEP and stored is not None:
                     extra[field_name] = stored
             else:
                 desc = info.description or ""
                 label = f"{field_name}" + (f"  ({desc})" if desc else "")
                 hint = _enter_hint(stored, info)
                 raw = typer.prompt(label + hint, default="", show_default=False)
-                if raw:
+                reply = _parse_reply(raw)
+                if reply is None:
                     extra[field_name] = raw
-                elif stored is not None:
+                elif reply is _Reply.KEEP and stored is not None:
                     extra[field_name] = stored
 
         _check_missing_required(

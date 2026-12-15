@@ -19,8 +19,8 @@ from typing import Annotated, Any, NoReturn
 from pydantic import BaseModel
 
 from .issues import ConfigIssue, ConfigIssuesError, ConfigurationError, IssueCode, issue_context
+from .package_base import PackageConfigBase, package_entry_points
 from .references import (
-    DiscoveryProblemKind,
     Sectioned,
     _require_new_name,
     clone_entry,
@@ -326,16 +326,27 @@ def _fail(title: str, detail: str) -> NoReturn:
     raise typer.Exit(1)
 
 
-def _refuse_duplicate_tool(tool_name: str, title: str) -> None:
-    """Exit with an error naming the classes if two packages register *tool_name*."""
-    _, problems = discover_package_configs()
-    for problem in problems:
-        if problem.kind is DiscoveryProblemKind.DUPLICATE_NAME and problem.name == tool_name:
-            _fail(
-                title,
-                f"Tool name {tool_name!r} is registered by more than one package "
-                f"({problem.detail}). Uninstall one of them.",
-            )
+def _refuse_unusable_entry_point(name: str, package_config: type[PackageConfigBase]) -> None:
+    """Exit with an error unless the entry point *name* is the one registration of its class.
+
+    The entry point must be registered once and carry the class's own
+    ``tool_name``. Registrations are compared from metadata, so no other
+    package is imported.
+    """
+    title = "Could not configure."
+    if package_config.tool_name != name:
+        _fail(
+            title,
+            f"Entry point {name!r} registers a class whose tool name is "
+            f"{package_config.tool_name!r}. The two must match.",
+        )
+    values = sorted({ep.value for ep in package_entry_points() if ep.name == name})
+    if len(values) > 1:
+        _fail(
+            title,
+            f"Tool name {name!r} is registered by more than one package "
+            f"({', '.join(values)}). Uninstall one of them.",
+        )
 
 
 def _load_existing_or_exit() -> tuple[StackConfig, str]:

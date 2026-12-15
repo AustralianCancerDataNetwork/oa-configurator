@@ -6,6 +6,7 @@ from typing import ClassVar
 
 import pytest
 import typer
+from pydantic import AliasChoices, ConfigDict, Field
 
 from oa_configurator import (
     PackageConfigBase,
@@ -149,7 +150,9 @@ class TestPrompts:
     def test_label_names_what_enter_leaves_in_effect(self, monkeypatch):
         seen = self._answer(monkeypatch, {})
         self._resolve(_stack(host="db"))
-        assert any(t.startswith("host") and t.endswith("[Enter = db]") for t in seen)
+        assert any(
+            t.startswith("host") and t.endswith("[Enter = db, type None to unset]") for t in seen
+        )
         assert any(t.startswith("port") and t.endswith("[Enter = 8000]") for t in seen)
 
     def test_sensitive_value_is_not_shown(self, monkeypatch):
@@ -174,3 +177,82 @@ class TestPrompts:
             lambda text, default="", **kw: next(replies) if text.startswith("verbose") else default,
         )
         assert self._resolve()["verbose"] is True
+
+    def test_typing_none_unsets_a_stored_value(self, monkeypatch):
+        self._answer(monkeypatch, {"host": "None"})
+        assert self._resolve(_stack(host="db", port=9000)) == {"port": 9000}
+
+    def test_typing_none_unsets_a_stored_bool(self, monkeypatch):
+        self._answer(monkeypatch, {"verbose": "None"})
+        assert "verbose" not in self._resolve(_stack(verbose=True))
+
+    def test_typing_none_is_removed_from_the_saved_section(self, monkeypatch):
+        self._answer(monkeypatch, {"host": "None"})
+        config = _stack(host="db", port=9000)
+        ValuesConfig.commit_section(config, self._resolve(config))
+        assert config.tools["values_tool"] == {"port": 9000}
+
+    def test_unset_hint_is_shown_only_for_a_stored_value(self, monkeypatch):
+        seen = self._answer(monkeypatch, {})
+        self._resolve(_stack(host="db"))
+        assert not any(t.startswith("port") and "unset" in t for t in seen)
+
+    def test_unset_hint_does_not_show_a_sensitive_value(self, monkeypatch):
+        seen = self._answer(monkeypatch, {})
+        self._resolve(_stack(token=_SECRET))
+        assert any(
+            t.startswith("token") and t.endswith("[Enter = keep, type None to unset]") for t in seen
+        )
+
+
+class AliasedConfig(PackageConfigBase):
+    tool_name: ClassVar[str] = "aliased_tool"
+    batch_size: int = Field(10, alias="batch")
+    workers: int = Field(1, validation_alias=AliasChoices("workers", "jobs"))
+
+
+class AliasedByNameConfig(PackageConfigBase):
+    model_config = ConfigDict(populate_by_name=True)
+    tool_name: ClassVar[str] = "aliased_by_name_tool"
+    batch_size: int = Field(10, alias="batch")
+
+
+class TestAliases:
+    """A key a field accepts through an alias is known, read and kept."""
+
+    @staticmethod
+    def _stack(config_class: type[PackageConfigBase], **section: object) -> StackConfig:
+        return StackConfig.for_session(tools={config_class.tool_name: dict(section)})
+
+    @pytest.mark.parametrize("config_class", [AliasedConfig, AliasedByNameConfig])
+    def test_an_aliased_key_is_not_unknown(self, config_class):
+        assert config_class.unknown_keys(self._stack(config_class, batch=99)) == ()
+
+    def test_a_validation_alias_choice_is_not_unknown(self):
+        assert AliasedConfig.unknown_keys(self._stack(AliasedConfig, jobs=4)) == ()
+
+    def test_prune_keeps_aliased_keys(self):
+        config = self._stack(AliasedConfig, batch=99, jobs=4, legacy="x")
+        report = prune_unknown_keys(config, [AliasedConfig])
+        assert report.config.tools["aliased_tool"] == {"batch": 99, "jobs": 4}
+        assert report.removed == {"aliased_tool": ("legacy",)}
+
+    @pytest.mark.parametrize(
+        ("config_class", "stored", "saved"),
+        [
+            (AliasedConfig, "batch", "batch"),
+            (AliasedByNameConfig, "batch", "batch_size"),
+            (AliasedByNameConfig, "batch_size", "batch_size"),
+        ],
+    )
+    def test_an_aliased_value_survives_a_configure_round_trip(self, config_class, stored, saved):
+        config = self._stack(config_class, **{stored: 99})
+        planned = plan_configure(config_class, config, {})
+        assert planned.tools[config_class.tool_name] == {saved: 99}
+        assert config_class.validate_candidate(planned).batch_size == 99
+
+    def test_a_validation_alias_choice_is_read_and_kept(self):
+        config = self._stack(AliasedConfig, jobs=4)
+        planned = plan_configure(AliasedConfig, config, {})
+        assert planned.tools["aliased_tool"] == {"workers": 4}
+        assert AliasedConfig.validate_candidate(planned).workers == 4

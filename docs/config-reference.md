@@ -230,7 +230,13 @@ vector_store_name    = "vector_store"
 
 ### What is stored
 
-A section holds the values you set, not the package's defaults. A field that is absent takes the package's current default, so a package upgrade that changes a default reaches your installation. `omop-config configure` and `plan_configure()` write a field only if it was already stored, was passed as a flag or value, or was entered at a prompt. Pressing Enter at a prompt leaves the field as it is, and typing a value (even one equal to the default) stores it. To pin a default, enter it explicitly.
+A section holds the values you set, not the package's defaults. A field that is absent takes the package's current default, so a package upgrade that changes a default reaches your installation. `omop-config configure` and `plan_configure()` write a field only if it was already stored, was passed as a flag or value, or was entered at a prompt:
+- Pressing Enter at a prompt leaves the field as it is
+- typing a value (even one equal to the default) stores it, and 
+- typing `None` removes a stored value so the field follows the package default again. 
+To pin a default, enter it explicitly.
+
+A key a field accepts through an `alias` or `validation_alias` counts as declared. It is read, kept and saved under the name the package's model reads it from.
 
 Keys that the installed package does not declare are kept when the section is rewritten, because another environment or a newer package version may use them. `omop-config configure` names them after saving. `omop-config prune` lists them for every installed package, and `omop-config prune --apply` removes them. Pruning with an older package version removes keys that a newer version uses, so check the list first.
 

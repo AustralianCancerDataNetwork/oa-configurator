@@ -343,8 +343,11 @@ class TestDiscovery:
         (problem,) = problems
         assert (problem.kind, problem.name) == ("duplicate_name", "db_tool")
 
-    def test_broken_import_is_reported_without_the_message(self, fake_entry_points):
-        fake_entry_points(_FakeEP("broken", error=ImportError("secret-detail")))
+    @pytest.mark.parametrize("error", [ImportError, AttributeError, RuntimeError])
+    def test_a_plugin_that_fails_to_load_is_reported_without_the_message(
+        self, fake_entry_points, error
+    ):
+        fake_entry_points(_FakeEP("broken", error=error("secret-detail")))
 
         configs, problems = discover_package_configs()
 
@@ -353,7 +356,7 @@ class TestDiscovery:
         assert (problem.kind, problem.name, problem.detail) == (
             "broken_import",
             "broken",
-            "ImportError",
+            error.__name__,
         )
 
     def test_non_package_target_is_reported(self, fake_entry_points):

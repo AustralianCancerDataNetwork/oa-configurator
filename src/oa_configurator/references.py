@@ -383,7 +383,8 @@ def discover_package_configs() -> tuple[
 
     A name registered by two different classes is ambiguous, so neither is
     returned. Every entry point that cannot be used is reported rather than
-    skipped.
+    skipped, whatever it raised while loading. Only the exception type is
+    reported.
 
     Returns
     -------
@@ -391,19 +392,13 @@ def discover_package_configs() -> tuple[
         Usable classes keyed by ``tool_name``.
     problems : tuple of DiscoveryProblem
         Entry points that could not be used.
-
-    Raises
-    ------
-    Exception
-        Anything other than ``ImportError`` or ``AttributeError`` raised
-        while loading a package propagates.
     """
     loaded: dict[str, list[type[PackageConfigBase]]] = {}
     problems: list[DiscoveryProblem] = []
     for ep in package_entry_points():
         try:
             candidate = ep.load()
-        except (ImportError, AttributeError) as exc:
+        except Exception as exc:  # noqa: BLE001 - a plugin that fails to load is reported
             problems.append(
                 DiscoveryProblem(DiscoveryProblemKind.BROKEN_IMPORT, ep.name, type(exc).__name__)
             )

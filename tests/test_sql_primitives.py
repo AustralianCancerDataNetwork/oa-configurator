@@ -391,15 +391,53 @@ class TestTableOf:
             id = so.column_property(left.c.id, right.c.left_id)
             right_id = right.c.id
 
-        with pytest.raises(TypeError, match="Joined is not mapped to a table"):
+        with pytest.raises(TypeError, match="Joined stores its rows in a Join"):
             table_of(Joined)
 
     def test_unmapped_class_is_refused(self):
         class Plain:
             pass
 
-        with pytest.raises(TypeError, match="Plain is not mapped to a table"):
+        with pytest.raises(TypeError, match="Plain is not a mapped ORM class"):
             table_of(Plain)
+
+    def test_unmapped_class_carrying_a_table_is_refused(self):
+        class Carrier:
+            __table__ = sa.Table("table_of_carrier", sa.MetaData(), sa.Column("id", sa.Integer))
+
+        with pytest.raises(TypeError, match="Carrier is not a mapped ORM class"):
+            table_of(Carrier)
+
+    def test_joined_inheritance_subclass_is_refused(self):
+        class Base(so.DeclarativeBase):
+            pass
+
+        class Parent(Base):
+            __tablename__ = "table_of_parent"
+            id: so.Mapped[int] = so.mapped_column(primary_key=True)
+
+        class Child(Parent):
+            __tablename__ = "table_of_child"
+            id: so.Mapped[int] = so.mapped_column(
+                sa.ForeignKey("table_of_parent.id"), primary_key=True
+            )
+
+        assert table_of(Parent) is Parent.__table__
+        with pytest.raises(TypeError, match="Child stores its rows in a Join"):
+            table_of(Child)
+
+    def test_single_table_subclass_returns_the_parent_table(self):
+        class Base(so.DeclarativeBase):
+            pass
+
+        class Parent(Base):
+            __tablename__ = "table_of_single"
+            id: so.Mapped[int] = so.mapped_column(primary_key=True)
+
+        class Child(Parent):
+            pass
+
+        assert table_of(Child) is Parent.__table__
 
 
 class TestConnectionKey:

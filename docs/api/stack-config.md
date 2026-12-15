@@ -48,7 +48,7 @@ Application code can import both helpers from the public package surface: `from 
 
 ## Adding or replacing an entry
 
-`set_entry()` returns a validated copy of the stack with an entry added, or replaced if the name exists. The whole stack is validated, so an entry that points at a missing target is refused. It does no file I/O, leaves its input unchanged and never includes rejected values in its error. `omop-config <section> add` gathers the entry and saves the result of `set_entry()`.
+`set_entry()` returns a validated copy of the stack with an entry added, or replaced if the name exists. The whole stack is validated, so an entry that points at a missing target or an entry of another section is refused. Replacing an entry with one of a different class, for example a CDM database with a generic one, also checks every `[tools.*]` section that refers to it, because only the package's own class knows what that field accepts. Pass the package classes as `package_configs`, a mapping of `tool_name` to class. A tool section with no known class makes the replacement fail instead of being assumed safe. It does no file I/O, leaves its input unchanged and never includes rejected values in its error. `omop-config <section> add` gathers the entry and saves the result of `set_entry()`.
 
 ::: oa_configurator.references.set_entry
 

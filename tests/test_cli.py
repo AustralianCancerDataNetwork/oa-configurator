@@ -372,6 +372,31 @@ class TestDatabasesAdd:
         config = load_stack_config(isolated_config)
         assert isinstance(config.databases["emb_db"], CDMDatabaseConfig)
 
+    def test_kind_change_refused_when_a_package_section_depends_on_it(
+        self, isolated_config, known_packages
+    ):
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                connections={
+                    "c": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                },
+                databases={"cdm_db": CDMDatabaseConfig(connection="c")},
+                tools={"demo_tool": {"cdm_db": "cdm_db", "backend": "x"}},
+            ),
+        )
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(
+            cli.app, ["databases", "add", "generic", "cdm_db", "--connection", "c"]
+        )
+
+        assert result.exit_code == 1
+        output = " ".join(result.output.split())
+        assert "would make the config invalid" in output
+        assert "requires a CDMDatabaseConfig" in output
+        assert isolated_config.read_bytes() == before
+
     def test_cdm_only_flag_on_generic_kind_fails_instead_of_silently_dropping(
         self, isolated_config
     ):

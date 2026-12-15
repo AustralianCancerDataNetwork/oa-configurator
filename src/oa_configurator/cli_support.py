@@ -217,8 +217,8 @@ def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None)
     Gathers the entry, then saves the stack returned by
     :func:`~oa_configurator.references.set_entry`. That validates the whole
     stack, so replacing an entry with one of a different concrete class (e.g.
-    re-adding a database under a different ``--kind``) is refused if something
-    still depends on the old class.
+    re-adding a database under a different ``--kind``) is refused if an entry
+    or a package section still depends on the old class.
     """
     import typer
     from rich.console import Console
@@ -242,7 +242,7 @@ def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None)
         _check_missing_required(
             missing_required, non_interactive=flags is not None, section=section, entry=name
         )
-    assert entry is not None  # guaranteed by the missing_required check above
+    assert isinstance(entry, Sectioned)  # guaranteed by the missing_required check above
     _check_entry_refs(entry, config)
 
     if existing is not None and type(existing) is not type(entry):
@@ -251,15 +251,17 @@ def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None)
             f"{type(entry).__name__}. Anything referencing it as the old type will break."
         )
 
+    package_configs, problems = discover_package_configs()
     try:
-        planned = set_entry(config, section, name, entry)
+        planned = set_entry(config, section, name, entry, package_configs=package_configs)
     except ConfigurationError as exc:
         from rich.markup import escape
 
         err_console.print(
-            f"[red bold]Saving {name!r} would break an existing reference:[/red bold] "
+            f"[red bold]Saving {name!r} would make the config invalid:[/red bold] "
             f"{escape(str(exc))}"
         )
+        _print_package_problems(config, package_configs, problems)
         raise typer.Exit(1) from None
 
     _save_stack_config_or_exit(planned, expected_revision=revision)

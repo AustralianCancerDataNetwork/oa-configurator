@@ -488,6 +488,18 @@ def _require_known_tool_schemas(report: ReferenceReport, action: str) -> None:
         )
 
 
+def _validate_referring_tools(
+    planned: StackConfig,
+    report: ReferenceReport,
+    package_configs: Mapping[str, type[PackageConfigBase]],
+) -> None:
+    """Validate `planned` against every package section that `report` found referring to the entry."""
+    for tool_name in sorted(
+        {r.source_name for r in report.references if r.source_section == "tools"}
+    ):
+        package_configs[tool_name].validate_candidate(planned)
+
+
 def rename_entry(
     config: StackConfig,
     section: str,
@@ -552,11 +564,9 @@ def rename_entry(
     candidate_entries.clear()
     candidate_entries.update(renamed)
 
-    repointed_tools: set[str] = set()
     for ref in report.references:
         if ref.source_section == "tools":
             candidate.tools.setdefault(ref.source_name, {})[ref.field] = new
-            repointed_tools.add(ref.source_name)
             continue
         source_name = (
             new if (ref.source_section, ref.source_name) == (section, old) else ref.source_name
@@ -564,19 +574,34 @@ def rename_entry(
         setattr(getattr(candidate, ref.source_section)[source_name], ref.field, new)
 
     planned = candidate.validated()
-    for tool_name in sorted(repointed_tools):
-        package_configs[tool_name].validate_candidate(planned)
+    _validate_referring_tools(planned, report, package_configs)
     return planned
 
 
-def set_entry(config: StackConfig, section: str, name: str, entry: BaseModel) -> StackConfig:
-    """Return a validated copy with ``section.name`` set to *entry*.
+def _with_entry(config: StackConfig, section: str, name: str, entry: BaseModel) -> StackConfig:
+    """Return an unvalidated deep copy of `config` with ``section.name`` set to `entry`."""
+    candidate = config.model_copy(deep=True)
+    getattr(candidate, section)[name] = entry
+    return candidate
+
+
+def set_entry(
+    config: StackConfig,
+    section: str,
+    name: str,
+    entry: Sectioned,
+    *,
+    package_configs: Mapping[str, type[PackageConfigBase]],
+) -> StackConfig:
+    """Return a validated copy with ``section.name`` set to `entry`.
 
     An existing entry of that name is replaced, otherwise the entry is added at
-    the end of the section. The original *config* is not altered in place or on
+    the end of the section. The original `config` is not altered in place or on
     disk. The whole stack is validated, so an entry that points at a missing
-    entry, or that something else still depends on as a different class, is
-    refused.
+    entry, or that another entry still depends on as a different class, is
+    refused. When an existing entry is replaced by one of a different class,
+    every package section that refers to it is validated too. An ordinary edit
+    needs no package class.
 
     Parameters
     ----------
@@ -586,8 +611,11 @@ def set_entry(config: StackConfig, section: str, name: str, entry: BaseModel) ->
         Section the entry belongs to, e.g. ``"databases"``.
     name : str
         Name of the entry.
-    entry : pydantic.BaseModel
-        The new entry.
+    entry : Sectioned
+        The new entry. Its own section must be *section*.
+    package_configs : Mapping[str, type[PackageConfigBase]]
+        Known package classes keyed by ``tool_name``, used to find references
+        inside ``[tools.*]`` when an entry changes class.
 
     Returns
     -------
@@ -597,14 +625,31 @@ def set_entry(config: StackConfig, section: str, name: str, entry: BaseModel) ->
     Raises
     ------
     ConfigurationError
-        If *section* holds no named entries, *name* is not a usable name, or
-        the candidate fails validation. Messages never include rejected values.
+        If *section* holds no named entries, *entry* belongs to another
+        section, *name* is not a usable name, the candidate fails validation,
+        or an entry that changes class is referred to from a ``[tools.*]``
+        section that has no known package class. Messages never include
+        rejected values.
+    PackageConfigInvalidError
+        If a package section that refers to an entry that changes class fails
+        its schema.
     """
-    _entries_for(config, section, "set an entry")
+    entries = _entries_for(config, section, "set an entry")
+    if entry.section != section:
+        raise ConfigurationError(
+            f"A {type(entry).__name__} belongs in {entry.section!r}, not {section!r}"
+        )
     _require_valid_name(section, name)
-    candidate = config.model_copy(deep=True)
-    getattr(candidate, section)[name] = entry
-    return candidate.validated()
+
+    existing = entries.get(name)
+    if existing is None or type(existing) is type(entry):
+        return _with_entry(config, section, name, entry).validated()
+
+    report = references_to(config, section, name, package_configs=package_configs)
+    _require_known_tool_schemas(report, "replace")
+    planned = _with_entry(config, section, name, entry).validated()
+    _validate_referring_tools(planned, report, package_configs)
+    return planned
 
 
 def clone_entry(
@@ -669,7 +714,7 @@ def clone_entry(
             + describe_errors(sanitized_errors(exc))
         ) from None
 
-    return set_entry(config, section, new, entry)
+    return _with_entry(config, section, new, entry).validated()
 
 
 def delete_entry(

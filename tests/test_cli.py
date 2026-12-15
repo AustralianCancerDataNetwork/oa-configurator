@@ -11,8 +11,11 @@ from typer.testing import CliRunner
 
 from oa_configurator import (
     CDMDatabaseConfig,
+    ConfigIssue,
+    ConfigIssuesError,
     ConnectionConfig,
     GenericDatabaseConfig,
+    IssueCode,
     ModelConfig,
     ProviderConfig,
     RefTo,
@@ -20,7 +23,9 @@ from oa_configurator import (
     VectorStoreConfig,
     assert_no_sensitive_values_leak,
     cli,
+    cli_support,
 )
+from oa_configurator.cli_support import _exit_on_config_issues
 from oa_configurator.domains.resources.sql import Dialect
 from oa_configurator.io import save_stack_config as _real_save_stack_config
 from oa_configurator.loader import load_stack_config
@@ -710,6 +715,33 @@ class TestResolveRef:
         assert set(config.models) == {"m"}
         assert set(config.providers) == {"p"}
 
+    def test_new_never_reuses_existing_name(self, monkeypatch, capsys):
+        """Choosing 'new' with the default name already taken offers no
+        default, and a taken name is asked for again."""
+        typed = iter(["new", "", "m", "fresh"])
+        defaults = []
+
+        def fake_prompt(text, default=None, **_):
+            if "New model name" in text:
+                defaults.append(default)
+            while True:
+                answer = next(typed, "")
+                if answer or default is not None:
+                    return answer or default
+
+        monkeypatch.setattr(cli.typer, "prompt", fake_prompt)
+        monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: True)
+        config = StackConfig.for_session(
+            providers={"p": ProviderConfig(provider="ollama")},
+            models={"m": ModelConfig(provider="p", model="local-chat")},
+        )
+        result = _resolve_ref("embedding_model_name", "desc", ModelConfig, config, default_name="m")
+        assert result == "fresh"
+        assert defaults == [None, None]
+        assert "already exists" in capsys.readouterr().err
+        assert set(config.models) == {"m", "fresh"}
+        assert config.models["m"].provider == "p"
+
     def test_create_new_model_and_provider(self, monkeypatch):
         answers = iter(
             [
@@ -741,7 +773,7 @@ class TestResolveRef:
 
     def test_danger_message_test_field_pointed_at_prod_entry(self, monkeypatch, capsys):
         """is_test=True field named at an existing non-test entry: the
-        DANGER message must say the entry isn't test_only."""
+        issue must say the entry isn't test_only, and nothing is printed."""
         monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: "prod_db")
         config = StackConfig.for_session(
             connections={
@@ -749,7 +781,7 @@ class TestResolveRef:
             },
             databases={"prod_db": CDMDatabaseConfig(connection="prod")},
         )
-        with pytest.raises(typer.Exit):
+        with pytest.raises(ConfigIssuesError) as exc_info:
             _resolve_ref(
                 "test_cdm_db",
                 "desc",
@@ -758,9 +790,12 @@ class TestResolveRef:
                 default_name="prod_db",
                 is_test=True,
             )
-        err = capsys.readouterr().err
-        assert "prod_db" in err
-        assert "is not marked test_only=true" in err
+        (issue,) = exc_info.value.issues
+        assert issue.code is IssueCode.TEST_ONLY_MISMATCH
+        assert issue.entry == "prod_db"
+        assert issue.field_path == "test_cdm_db"
+        assert "is not marked test_only=true" in issue.message
+        assert capsys.readouterr().err == ""
 
     def test_danger_message_prod_field_pointed_at_test_entry(self, monkeypatch, capsys):
         """is_test=False field named at an existing test-only entry: the
@@ -775,7 +810,7 @@ class TestResolveRef:
             },
             databases={"test_db": CDMDatabaseConfig(connection="test_conn")},
         )
-        with pytest.raises(typer.Exit):
+        with pytest.raises(ConfigIssuesError) as exc_info:
             _resolve_ref(
                 "cdm_db",
                 "desc",
@@ -784,10 +819,11 @@ class TestResolveRef:
                 default_name="test_db",
                 is_test=False,
             )
-        err = capsys.readouterr().err
-        assert "test_db" in err
-        assert "is marked test_only=true" in err
-        assert "is not marked test_only=true" not in err
+        (issue,) = exc_info.value.issues
+        assert issue.entry == "test_db"
+        assert "is marked test_only=true" in issue.message
+        assert "is not marked test_only=true" not in issue.message
+        assert capsys.readouterr().err == ""
 
 
 class DemoConfig(PackageConfigBase):
@@ -1115,11 +1151,7 @@ class TestConfigureSetFlag:
             def load(self):
                 return DemoConfig
 
-        monkeypatch.setattr(
-            cli,
-            "entry_points",
-            lambda group=None: [FakeEP()] if group == cli.ENTRY_POINT_GROUP else [],
-        )
+        monkeypatch.setattr(cli, "package_entry_points", lambda: [FakeEP()])
         result = runner.invoke(
             cli.app,
             [
@@ -1148,11 +1180,7 @@ class TestConfigureSetFlag:
             def load(self):
                 return DemoConfig
 
-        monkeypatch.setattr(
-            cli,
-            "entry_points",
-            lambda group=None: [FakeEP()] if group == cli.ENTRY_POINT_GROUP else [],
-        )
+        monkeypatch.setattr(cli, "package_entry_points", lambda: [FakeEP()])
         result = runner.invoke(cli.app, ["configure", "demo_tool", "--help"])
         assert result.exit_code == 0, result.output
         assert result.exception is None or isinstance(result.exception, SystemExit)
@@ -1185,11 +1213,7 @@ class TestConfigureSetFlag:
             def load(self):
                 return DemoConfig
 
-        monkeypatch.setattr(
-            cli,
-            "entry_points",
-            lambda group=None: [FakeEP()] if group == cli.ENTRY_POINT_GROUP else [],
-        )
+        monkeypatch.setattr(cli, "package_entry_points", lambda: [FakeEP()])
         result = runner.invoke(
             cli.app,
             [
@@ -1222,11 +1246,7 @@ class TestConfigureSetFlag:
             def load(self):
                 return DemoConfig
 
-        monkeypatch.setattr(
-            cli,
-            "entry_points",
-            lambda group=None: [FakeEP()] if group == cli.ENTRY_POINT_GROUP else [],
-        )
+        monkeypatch.setattr(cli, "package_entry_points", lambda: [FakeEP()])
         result = runner.invoke(
             cli.app,
             [
@@ -1448,6 +1468,68 @@ class TestCleanupTestDatabases:
         assert "dropped" in result.output
 
 
+class TestExitOnConfigIssues:
+    """The CLI layer renders structured issues and exits with status 1."""
+
+    def test_test_only_mismatch_renders_danger_and_exits(self, monkeypatch, capsys):
+        monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: "test_db")
+        config = StackConfig.for_session(
+            connections={
+                "test_conn": ConnectionConfig(
+                    dialect=Dialect.SQLITE, database_name=":memory:", test_only=True
+                )
+            },
+            databases={"test_db": CDMDatabaseConfig(connection="test_conn")},
+        )
+        with pytest.raises(typer.Exit) as exc_info, _exit_on_config_issues():
+            _resolve_ref("cdm_db", "d", CDMDatabaseConfig, config, default_name="test_db")
+        assert exc_info.value.exit_code == 1
+        err = capsys.readouterr().err
+        assert "DANGER" in err
+        assert "is marked test_only=true" in err
+
+    def test_missing_required_renders_set_hint_for_dotted_path(self, capsys):
+        from oa_configurator.resolver import _check_missing_required
+
+        with pytest.raises(typer.Exit), _exit_on_config_issues():
+            _check_missing_required(
+                ["cdm_db.connection", "port"], non_interactive=True, package="my_tool"
+            )
+        err = capsys.readouterr().err
+        assert "tool 'my_tool'" in err
+        assert "--set cdm_db.connection=<value>" in err
+        assert "--port" in err
+
+    def test_invalid_nested_field_renders_set_hint(self, capsys):
+        issue = ConfigIssue(
+            IssueCode.INVALID_ENTRY,
+            "must be an integer",
+            schema="ConnectionConfig",
+            field_path="cdm_db.connection.port",
+        )
+        with pytest.raises(typer.Exit), _exit_on_config_issues():
+            raise ConfigIssuesError("invalid", [issue])
+        err = capsys.readouterr().err
+        assert "--set cdm_db.connection.port: must be an integer" in err
+
+    def test_entry_level_issues_name_the_section_and_entry(self, isolated_config, monkeypatch):
+        from oa_configurator.cli_support import _add_entry
+
+        seen: list[tuple[ConfigIssue, ...]] = []
+        monkeypatch.setattr("oa_configurator.cli_support._render_issues", seen.append)
+
+        with pytest.raises(typer.Exit):
+            _add_entry(ConnectionConfig, "conn", {"nope": "x"})
+
+        (issue,) = seen[0]
+        assert issue.code is IssueCode.UNKNOWN_FIELD
+        assert (issue.section, issue.entry) == ("connections", "conn")
+
+    def test_unrelated_exceptions_pass_through(self):
+        with pytest.raises(ValueError, match="boom"), _exit_on_config_issues():
+            raise ValueError("boom")
+
+
 class TestStaleDraft:
     """A CLI edit built from an older read must not overwrite a newer save."""
 
@@ -1542,3 +1624,342 @@ class TestStaleDraft:
 
         assert result.exit_code == 1
         assert list(load_stack_config(isolated_config).connections) == ["someone_else"]
+
+
+_PASSWORD = "clone-canary-pw"
+
+
+def _two_connection_stack(**extra) -> StackConfig:
+    return StackConfig.for_session(
+        connections={
+            "c1": ConnectionConfig(
+                dialect=Dialect.SQLITE, database_name="a.db", password=_PASSWORD
+            ),
+            "c2": ConnectionConfig(dialect=Dialect.SQLITE, database_name="b.db"),
+        },
+        databases={"cdm_db": CDMDatabaseConfig(connection="c1")},
+        providers={
+            "p": ProviderConfig(provider="ollama"),
+            "spare": ProviderConfig(provider="ollama"),
+        },
+        **extra,
+    )
+
+
+@pytest.fixture
+def known_packages(monkeypatch):
+    """Make package discovery deterministic: only DemoConfig is usable."""
+    monkeypatch.setattr(
+        cli_support, "discover_package_configs", lambda: ({"demo_tool": DemoConfig}, ())
+    )
+
+
+class TestClone:
+    def test_connection_clone_with_flags_keeps_the_source_and_copies_the_rest(
+        self, isolated_config
+    ):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(
+            cli.app, ["connections", "clone", "c1", "c3", "--database-name", "c.db"]
+        )
+
+        assert result.exit_code == 0, result.output
+        config = load_stack_config(isolated_config)
+        assert config.connections["c1"].database_name == "a.db"
+        assert config.connections["c3"].database_name == "c.db"
+        assert config.connections["c3"].password == _PASSWORD
+        assert _PASSWORD not in result.output
+
+    def test_cdm_database_clone_onto_another_connection(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(
+            cli.app, ["databases", "clone", "cdm", "cdm_db", "cdm_two", "--connection", "c2"]
+        )
+
+        assert result.exit_code == 0, result.output
+        config = load_stack_config(isolated_config)
+        assert config.databases["cdm_two"].connection == "c2"
+        assert config.databases["cdm_db"].connection == "c1"
+
+    def test_clone_rejected_by_validation_writes_nothing(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack())
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(
+            cli.app, ["databases", "clone", "cdm", "cdm_db", "cdm_bad", "--connection", "c1"]
+        )
+
+        assert result.exit_code == 1
+        output = " ".join(result.output.split())
+        assert "would be invalid" in output
+        assert "same physical connection" in output
+        assert isolated_config.read_bytes() == before
+
+    def test_clone_to_a_missing_connection_names_the_remedy(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack())
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(
+            cli.app, ["databases", "clone", "cdm", "cdm_db", "cdm_x", "--connection", "ghost"]
+        )
+
+        assert result.exit_code == 1
+        assert "Unknown connection" in result.output
+        assert isolated_config.read_bytes() == before
+
+    def test_clone_command_for_the_wrong_kind_is_refused(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(cli.app, ["databases", "clone", "generic", "cdm_db", "other"])
+
+        assert result.exit_code == 1
+        assert "not a GenericDatabaseConfig" in " ".join(result.output.split())
+
+    @pytest.mark.parametrize(
+        ("args", "message"),
+        [
+            (["connections", "clone", "nope", "x"], "No connection named 'nope'"),
+            (["connections", "clone", "c1", "c2"], "already exists"),
+        ],
+    )
+    def test_missing_source_and_taken_name_are_refused(self, isolated_config, args, message):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(cli.app, args)
+
+        assert result.exit_code == 1
+        assert message in result.output
+
+    def test_interactive_clone_offers_the_source_values_as_defaults(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(cli.app, ["providers", "clone", "p", "p2"], input="\n\n\n")
+
+        assert result.exit_code == 0, result.output
+        config = load_stack_config(isolated_config)
+        assert config.providers["p2"] == config.providers["p"]
+
+
+@pytest.mark.usefixtures("known_packages")
+class TestStaleRead:
+    """clone, delete and tools remove refuse to overwrite a newer save."""
+
+    @pytest.mark.parametrize(
+        ("argv", "planner", "tools"),
+        [
+            (["connections", "clone", "c1", "c3", "--database-name", "c.db"], "clone_entry", {}),
+            (["providers", "delete", "spare", "--yes"], "delete_entry", {}),
+            (
+                ["tools", "remove", "stale_pkg", "--yes"],
+                "remove_tool_section",
+                {"stale_pkg": {"x": 1}},
+            ),
+        ],
+    )
+    def test_command_refuses_to_overwrite_a_concurrent_change(
+        self, isolated_config, monkeypatch, argv, planner, tools
+    ):
+        _seed(isolated_config, _two_connection_stack(tools=tools))
+        plan = getattr(cli_support, planner)
+
+        def plan_then_other_writer(*args, **kwargs):
+            planned = plan(*args, **kwargs)
+            _seed(
+                isolated_config,
+                StackConfig.for_session(
+                    connections={
+                        "newer": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                    }
+                ),
+            )
+            return planned
+
+        monkeypatch.setattr(cli_support, planner, plan_then_other_writer)
+
+        result = runner.invoke(cli.app, argv)
+
+        assert result.exit_code == 1
+        assert "changed after it was read" in result.output
+        assert list(load_stack_config(isolated_config).connections) == ["newer"]
+
+
+class TestStoredSecretsAreNotEchoed:
+    def test_updating_an_entry_interactively_keeps_the_password_without_showing_it(
+        self, isolated_config
+    ):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(cli.app, ["connections", "add", "c1"], input="\n" * 7)
+
+        assert result.exit_code == 0, result.output
+        assert _PASSWORD not in result.output
+        assert load_stack_config(isolated_config).connections["c1"].password == _PASSWORD
+
+    def test_cloning_a_connection_interactively_keeps_the_password_without_showing_it(
+        self, isolated_config
+    ):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(
+            cli.app, ["connections", "clone", "c1", "c3"], input="\n\n\n\n\nc.db\n\n"
+        )
+
+        assert result.exit_code == 0, result.output
+        assert _PASSWORD not in result.output
+        assert load_stack_config(isolated_config).connections["c3"].password == _PASSWORD
+
+
+class TestCloneWithNewReference:
+    def test_new_connection_starts_from_the_one_the_source_points_at(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack())
+        # connection: new, name, then the connection's seven prompts, then the three schemas
+        prompts = "new\nc3\n\n\n\n\n\nc.db\n\n\n\n\n"
+
+        result = runner.invoke(
+            cli.app, ["databases", "clone", "cdm", "cdm_db", "cdm_new"], input=prompts
+        )
+
+        assert result.exit_code == 0, result.output
+        config = load_stack_config(isolated_config)
+        assert config.databases["cdm_new"].connection == "c3"
+        assert config.connections["c3"].dialect == "sqlite"
+        assert config.connections["c3"].database_name == "c.db"
+        assert config.connections["c3"].password == _PASSWORD
+        assert _PASSWORD not in result.output
+
+    def test_add_still_starts_a_new_connection_from_blank_prompts(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack())
+        prompts = "new\nc3\nsqlite\n\n\n\n\nc.db\n\n\n\n\n"
+
+        result = runner.invoke(cli.app, ["databases", "add", "cdm", "cdm_db"], input=prompts)
+
+        assert result.exit_code == 0, result.output
+        config = load_stack_config(isolated_config)
+        assert config.connections["c3"].password is None
+
+
+class TestDelete:
+    def test_unreferenced_entry_is_deleted_with_yes(self, isolated_config, known_packages):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(cli.app, ["providers", "delete", "spare", "--yes"])
+
+        assert result.exit_code == 0, result.output
+        assert list(load_stack_config(isolated_config).providers) == ["p"]
+
+    def test_declining_the_prompt_keeps_the_entry(self, isolated_config, known_packages):
+        _seed(isolated_config, _two_connection_stack())
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(cli.app, ["providers", "delete", "spare"], input="n\n")
+
+        assert result.exit_code == 1
+        assert isolated_config.read_bytes() == before
+
+    def test_accepting_the_prompt_deletes_the_entry(self, isolated_config, known_packages):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(cli.app, ["providers", "delete", "spare"], input="y\n")
+
+        assert result.exit_code == 0, result.output
+        assert "spare" not in load_stack_config(isolated_config).providers
+
+    def test_referenced_entry_is_refused_with_the_referencing_fields(
+        self, isolated_config, known_packages
+    ):
+        _seed(isolated_config, _two_connection_stack())
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(cli.app, ["connections", "delete", "c1", "--yes"])
+
+        assert result.exit_code == 1
+        assert "databases.cdm_db.connection" in result.output
+        assert isolated_config.read_bytes() == before
+
+    def test_unusable_tool_package_blocks_delete_and_explains_the_remedy(
+        self, isolated_config, monkeypatch
+    ):
+        _seed(isolated_config, _two_connection_stack(tools={"stale_pkg": {"x": 1}}))
+        from oa_configurator.references import DiscoveryProblem, DiscoveryProblemKind
+
+        monkeypatch.setattr(
+            cli_support,
+            "discover_package_configs",
+            lambda: (
+                {},
+                (DiscoveryProblem(DiscoveryProblemKind.BROKEN_IMPORT, "stale_pkg", "ImportError"),),
+            ),
+        )
+
+        result = runner.invoke(cli.app, ["providers", "delete", "spare", "--yes"])
+
+        assert result.exit_code == 1
+        assert "[tools.stale_pkg]" in result.output
+        assert "ImportError" in result.output
+        assert "omop-config tools remove" in result.output
+        assert "spare" in load_stack_config(isolated_config).providers
+
+    def test_missing_config_file_is_reported(self, isolated_config, known_packages):
+        result = runner.invoke(cli.app, ["providers", "delete", "p", "--yes"])
+
+        assert result.exit_code == 1
+        assert "Config file not found" in result.output
+
+
+class TestTools:
+    def test_list_shows_whether_each_package_is_available(self, isolated_config, known_packages):
+        _seed(
+            isolated_config,
+            _two_connection_stack(tools={"demo_tool": {"backend": "x"}, "stale_pkg": {"x": 1}}),
+        )
+
+        result = runner.invoke(cli.app, ["tools", "list"])
+
+        assert result.exit_code == 0, result.output
+        assert "demo_tool" in result.output
+        assert "installed" in result.output
+        assert "stale_pkg" in result.output
+        assert "not available" in result.output
+
+    def test_list_with_no_tool_sections(self, isolated_config, known_packages):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(cli.app, ["tools", "list"])
+
+        assert "No tool sections configured" in result.output
+
+    def test_remove_deletes_a_section_for_a_missing_package(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack(tools={"stale_pkg": {"x": 1}}))
+
+        result = runner.invoke(cli.app, ["tools", "remove", "stale_pkg", "--yes"])
+
+        assert result.exit_code == 0, result.output
+        assert load_stack_config(isolated_config).tools == {}
+
+    def test_declining_the_prompt_keeps_the_section(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack(tools={"stale_pkg": {"x": 1}}))
+
+        result = runner.invoke(cli.app, ["tools", "remove", "stale_pkg"], input="n\n")
+
+        assert result.exit_code == 1
+        assert "stale_pkg" in load_stack_config(isolated_config).tools
+
+    def test_unknown_section_is_refused(self, isolated_config):
+        _seed(isolated_config, _two_connection_stack())
+
+        result = runner.invoke(cli.app, ["tools", "remove", "nope", "--yes"])
+
+        assert result.exit_code == 1
+        assert "No tool section named 'nope'" in result.output
+
+    def test_removing_the_stale_section_unblocks_delete(self, isolated_config, known_packages):
+        _seed(isolated_config, _two_connection_stack(tools={"stale_pkg": {"x": 1}}))
+        assert runner.invoke(cli.app, ["providers", "delete", "spare", "--yes"]).exit_code == 1
+
+        runner.invoke(cli.app, ["tools", "remove", "stale_pkg", "--yes"])
+        result = runner.invoke(cli.app, ["providers", "delete", "spare", "--yes"])
+
+        assert result.exit_code == 0, result.output
+        assert "spare" not in load_stack_config(isolated_config).providers

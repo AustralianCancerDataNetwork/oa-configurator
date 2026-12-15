@@ -15,7 +15,6 @@ from __future__ import annotations
 import inspect
 import logging
 import time
-from importlib.metadata import entry_points
 from typing import Annotated, Any
 
 import rich
@@ -26,7 +25,12 @@ from rich.table import Table
 from sqlalchemy.exc import SQLAlchemyError
 from typer.core import TyperGroup
 
-from .cli_support import _build_entry_params, _save_stack_config_or_exit
+from .cli_support import (
+    _build_entry_params,
+    _list_tools,
+    _remove_tool,
+    _save_stack_config_or_exit,
+)
 from .domains.llm.cli import models_app, providers_app
 from .domains.resources.cli import connections_app, databases_app
 from .domains.resources.rectify import drop_orphan_schema_tables
@@ -44,7 +48,7 @@ from .domains.vector_stores.cli import vector_stores_app
 from .io import save_stack_config, write_env_file
 from .loader import active_config_path, load_stack_config
 from .logging_config import configure_logging
-from .package_base import PackageConfigBase
+from .package_base import ENTRY_POINT_GROUP, PackageConfigBase, package_entry_points
 from .resolver import Resolver
 from .stack_config import StackConfig
 
@@ -53,7 +57,6 @@ app = typer.Typer(name="omop-config", no_args_is_help=True, add_completion=False
 console = Console()
 err_console = Console(stderr=True)
 
-ENTRY_POINT_GROUP = "omop.config"
 
 # Failures an operator can cause or fix are reported in the UI instead of exception logging
 _EXPECTED_ERRORS = (ValueError, RuntimeError, KeyError, OSError, ImportError, SQLAlchemyError)
@@ -63,6 +66,28 @@ app.add_typer(databases_app, name="databases")
 app.add_typer(providers_app, name="providers")
 app.add_typer(models_app, name="models")
 app.add_typer(vector_stores_app, name="vector-stores")
+
+tools_app = typer.Typer(
+    name="tools",
+    no_args_is_help=True,
+    help=r"Manage \[tools.<package>] sections.",
+)
+app.add_typer(tools_app, name="tools")
+
+
+@tools_app.command("list")
+def tools_list() -> None:
+    """List configured tool sections and whether their package is available."""
+    _list_tools()
+
+
+@tools_app.command("remove")
+def tools_remove(
+    name: Annotated[str, typer.Argument(help="Tool section to remove, e.g. 'omop_graph'.")],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip the confirmation prompt.")] = False,
+) -> None:
+    r"""Remove a \[tools.<name>] section, including one whose package is not installed."""
+    _remove_tool(name, yes)
 
 
 # ------------------
@@ -78,10 +103,10 @@ class _DynamicConfigureGroup(TyperGroup):
         super().__init__(**kwargs)
 
     def list_commands(self, ctx):
-        return sorted(ep.name for ep in entry_points(group=ENTRY_POINT_GROUP))
+        return sorted(ep.name for ep in package_entry_points())
 
     def get_command(self, ctx, cmd_name):
-        eps = {ep.name: ep for ep in entry_points(group=ENTRY_POINT_GROUP)}
+        eps = {ep.name: ep for ep in package_entry_points()}
         ep = eps.get(cmd_name)
         return _build_package_command(cmd_name, ep.load()) if ep else None
 
@@ -161,7 +186,7 @@ def _build_package_command(ep_name: str, cls: type[PackageConfigBase]) -> Any:
 
 
 def _list_packages() -> None:
-    eps = entry_points(group=ENTRY_POINT_GROUP)
+    eps = package_entry_points()
     registered = {ep.name: ep for ep in eps}
     if not registered:
         console.print("[yellow]No packages registered under 'omop.config' entry points.[/yellow]")
@@ -213,7 +238,7 @@ def init(
     _save_stack_config_or_exit(StackConfig(), save=save_stack_config)
     console.print(f"[green]✓[/green] Created [dim]{config_path}[/dim]")
 
-    eps = entry_points(group=ENTRY_POINT_GROUP)
+    eps = package_entry_points()
     if eps:
         console.print("\nRun configure for each installed package:")
         for ep in sorted(eps, key=lambda e: e.name):

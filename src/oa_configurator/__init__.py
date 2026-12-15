@@ -71,11 +71,9 @@ from .package_base import (
     ConfigurationError,
     PackageConfigBase,
     PackageConfigInvalidError,
-    PackagePlan,
     PruneReport,
     StackConfigInvalidError,
     plan_configure,
-    plan_package_config,
     prune_unknown_keys,
 )
 from .references import (
@@ -118,7 +116,6 @@ __all__ = [
     "ModelConfig",
     "PackageConfigBase",
     "PackageConfigInvalidError",
-    "PackagePlan",
     "ProviderConfig",
     "PruneReport",
     "RefTo",
@@ -172,7 +169,6 @@ __all__ = [
     "open_connection",
     "physical_schema_of",
     "plan_configure",
-    "plan_package_config",
     "prune_unknown_keys",
     "qualified",
     "references_to",

@@ -168,10 +168,23 @@ def _build_package_command(ep_name: str, cls: type[PackageConfigBase]) -> Any:
             ),
         ],
     )
-    params = [*entry_params, set_param]
+    defaults_param = inspect.Parameter(
+        "defaults",
+        inspect.Parameter.KEYWORD_ONLY,
+        default=False,
+        annotation=Annotated[
+            bool,
+            typer.Option(
+                "--defaults",
+                help="Keep stored values and write defaults for the rest without prompting.",
+            ),
+        ],
+    )
+    params = [*entry_params, set_param, defaults_param]
 
     def callback(**kwargs):
         set_values = kwargs.pop("set_values", None) or ()
+        defaults = kwargs.pop("defaults")
         set_dict: dict[str, Any] = {
             k: str(v) for k, v in kwargs.items() if k in entry_names and v is not None
         }
@@ -182,7 +195,7 @@ def _build_package_command(ep_name: str, cls: type[PackageConfigBase]) -> Any:
             )
         set_dict.update(parsed)
         _refuse_unusable_entry_point(ep_name, cls)
-        cls.run_configure(set_dict, interactive=not set_dict)
+        cls.run_configure(set_dict, interactive=not (set_dict or defaults))
 
     # Typer reads this callback's parameters from __signature__, built per package at runtime.
     callback.__signature__ = inspect.Signature(params)  # ty: ignore[unresolved-attribute]
@@ -192,7 +205,7 @@ def _build_package_command(ep_name: str, cls: type[PackageConfigBase]) -> Any:
         ep_name,
         help=(
             f"Configure {cls.tool_name} settings in config.toml. At a prompt, Enter keeps "
-            "the current value and typing None removes it."
+            "the current value or takes the default, and typing None unsets an optional field."
         ),
     )(callback)
     return typer.main.get_command(command_app)

@@ -1,4 +1,4 @@
-"""Defaults, explicit values and unknown keys in a package's ``[tools.*]`` section."""
+"""Stored values, defaults and unknown keys in a package's ``[tools.*]`` section."""
 
 from __future__ import annotations
 
@@ -6,14 +6,14 @@ from typing import ClassVar
 
 import pytest
 import typer
-from pydantic import AliasChoices, AliasPath, ConfigDict, Field
+from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field
 
 from oa_configurator import (
+    ConfigurationError,
     PackageConfigBase,
-    PackagePlan,
+    Resolver,
     StackConfig,
     plan_configure,
-    plan_package_config,
     prune_unknown_keys,
 )
 from oa_configurator.sensitive import Secret
@@ -24,7 +24,7 @@ _SECRET = "canary-9a3e17-do-not-render"
 class ValuesConfig(PackageConfigBase):
     tool_name: ClassVar[str] = "values_tool"
     port: int = 8000
-    host: str = "localhost"
+    host: str | None = "localhost"
     verbose: bool = False
     token: Secret = None
 
@@ -33,52 +33,58 @@ def _stack(**section: object) -> StackConfig:
     return StackConfig.for_session(tools={"values_tool": dict(section)})
 
 
-class TestDefaultsAreNotStored:
-    def test_empty_plan_stores_nothing(self):
+_DEFAULTS = {"port": 8000, "host": "localhost", "verbose": False}
+
+
+class TestEveryValueIsStored:
+    def test_empty_plan_stores_every_default(self):
         planned = plan_configure(ValuesConfig, StackConfig.for_session(), {})
-        assert planned.tools["values_tool"] == {}
+        assert planned.tools["values_tool"] == _DEFAULTS
 
-    def test_stored_value_is_kept_and_defaults_stay_out(self):
+    def test_stored_value_is_kept_and_the_rest_defaulted(self):
         planned = plan_configure(ValuesConfig, _stack(port=9000), {})
-        assert planned.tools["values_tool"] == {"port": 9000}
-
-    def test_value_equal_to_default_is_stored_when_supplied(self):
-        planned = plan_configure(ValuesConfig, StackConfig.for_session(), {"host": "localhost"})
-        assert planned.tools["values_tool"] == {"host": "localhost"}
+        assert planned.tools["values_tool"] == {**_DEFAULTS, "port": 9000}
 
     def test_supplied_value_is_normalized(self):
         planned = plan_configure(ValuesConfig, StackConfig.for_session(), {"port": "9001"})
-        assert planned.tools["values_tool"] == {"port": 9001}
+        assert planned.tools["values_tool"]["port"] == 9001
 
-    def test_plan_lists_defaulted_fields(self):
-        plan = plan_package_config(ValuesConfig, _stack(port=9000), {"host": "db"})
-        assert isinstance(plan, PackagePlan)
-        assert plan.defaulted_fields == ("verbose", "token")
+    def test_none_removes_the_key(self):
+        config = _stack(host="db", token=_SECRET)
+        ValuesConfig.commit_section(config, {"host": None, "token": None})
+        assert config.tools["values_tool"] == {"port": 8000, "verbose": False}
 
-    def test_running_package_still_sees_the_defaults(self):
+
+class TestReading:
+    """A package reads what is stored, never its class defaults."""
+
+    def test_an_unconfigured_section_is_an_error(self):
+        with pytest.raises(ConfigurationError, match="missing port, verbose") as exc:
+            Resolver(StackConfig.for_session()).resolve_package_config(ValuesConfig)
+        assert "omop-config configure values_tool" in str(exc.value)
+
+    def test_an_unstored_optional_field_is_none(self):
+        resolved = Resolver(_stack(port=1, verbose=True)).resolve_package_config(ValuesConfig)
+        assert resolved.host is None
+
+    def test_a_configured_section_reads_the_written_defaults(self):
         planned = plan_configure(ValuesConfig, StackConfig.for_session(), {})
-        from oa_configurator import Resolver
-
         resolved = Resolver(planned).resolve_package_config(ValuesConfig)
         assert (resolved.port, resolved.host) == (8000, "localhost")
 
 
 class TestUnknownKeysArePreserved:
     def test_unknown_keys_survive_and_are_reported(self):
-        plan = plan_package_config(
-            ValuesConfig, _stack(port=9000, legacy="x", api_secret=_SECRET), {"host": "db"}
-        )
-        assert plan.config.tools["values_tool"] == {
+        config = _stack(port=9000, legacy="x", api_secret=_SECRET)
+        planned = plan_configure(ValuesConfig, config, {"host": "db"})
+        assert planned.tools["values_tool"] == {
+            **_DEFAULTS,
             "api_secret": _SECRET,
             "legacy": "x",
             "host": "db",
             "port": 9000,
         }
-        assert plan.unknown_fields == ("api_secret", "legacy")
-
-    def test_report_never_contains_values(self):
-        plan = plan_package_config(ValuesConfig, _stack(api_secret=_SECRET), {})
-        assert _SECRET not in repr(plan)
+        assert ValuesConfig.unknown_keys(planned) == ("api_secret", "legacy")
 
     def test_input_stack_is_unchanged(self):
         config = _stack(legacy="x")
@@ -86,7 +92,66 @@ class TestUnknownKeysArePreserved:
         assert config.tools["values_tool"] == {"legacy": "x"}
 
     def test_no_unknown_keys_reports_none(self):
-        assert plan_package_config(ValuesConfig, _stack(port=1), {}).unknown_fields == ()
+        assert ValuesConfig.unknown_keys(_stack(port=1)) == ()
+
+    def test_a_class_accepting_extra_keys_has_no_unknown_keys(self):
+        class ExtraAllowConfig(PackageConfigBase):
+            model_config = ConfigDict(extra="allow")
+            tool_name: ClassVar[str] = "extra_allow_tool"
+            port: int = 8000
+
+        config = StackConfig.for_session(tools={"extra_allow_tool": {"flavour": "x"}})
+        assert ExtraAllowConfig.unknown_keys(config) == ()
+        planned = plan_configure(ExtraAllowConfig, config, {"port": 1})
+        assert planned.tools["extra_allow_tool"] == {"flavour": "x", "port": 1}
+
+
+class Llm(BaseModel):
+    enabled: bool = False
+    provider: str = "ollama"
+
+
+class NestedConfig(PackageConfigBase):
+    tool_name: ClassVar[str] = "nested_tool"
+    port: int = 8000
+    llm: Llm = Llm()
+
+
+def _nested_stack(**section: object) -> StackConfig:
+    return StackConfig.for_session(tools={"nested_tool": dict(section)})
+
+
+class TestNestedTables:
+    """A nested model field is its own table, and keys inside it are handled like top-level ones."""
+
+    def test_defaults_are_written_as_a_table(self):
+        planned = plan_configure(NestedConfig, StackConfig.for_session(), {})
+        assert planned.tools["nested_tool"] == {
+            "port": 8000,
+            "llm": {"enabled": False, "provider": "ollama"},
+        }
+
+    def test_an_unknown_nested_key_is_kept_and_reported(self):
+        config = _nested_stack(llm={"enabled": True, "old_key": 1}, legacy="x")
+        planned = plan_configure(NestedConfig, config, {})
+        assert planned.tools["nested_tool"]["llm"] == {
+            "enabled": True,
+            "old_key": 1,
+            "provider": "ollama",
+        }
+        assert NestedConfig.unknown_keys(planned) == ("legacy", "llm.old_key")
+
+    def test_prune_removes_an_unknown_nested_key(self):
+        config = _nested_stack(port=1, llm={"enabled": True, "old_key": 1})
+        report = prune_unknown_keys(config, [NestedConfig])
+        assert report.config.tools["nested_tool"] == {"port": 1, "llm": {"enabled": True}}
+        assert report.removed == {"nested_tool": ("llm.old_key",)}
+
+    def test_a_nested_field_is_not_prompted(self, monkeypatch):
+        seen: list[str] = []
+        monkeypatch.setattr(typer, "prompt", lambda text, default="", **kw: seen.append(text) or "")
+        NestedConfig.resolve_fields(StackConfig.for_session(), set_dict={}, interactive=True)
+        assert not any(text.startswith("llm") for text in seen)
 
 
 class TestPrune:
@@ -114,7 +179,7 @@ class TestPrune:
 
 
 class TestPrompts:
-    """Enter leaves a field alone; typing a value, even the default, stores it."""
+    """Enter keeps the stored value or takes the default; None unsets an optional field."""
 
     @staticmethod
     def _answer(monkeypatch, answers: dict[str, str]) -> list[str]:
@@ -135,17 +200,18 @@ class TestPrompts:
             config or StackConfig.for_session(), set_dict={}, interactive=True
         )
 
-    def test_enter_on_unset_fields_stores_nothing(self, monkeypatch):
+    def test_enter_on_unset_fields_saves_the_defaults(self, monkeypatch):
         self._answer(monkeypatch, {})
-        assert self._resolve() == {}
-
-    def test_typing_the_default_stores_it(self, monkeypatch):
-        self._answer(monkeypatch, {"host": "localhost"})
-        assert self._resolve() == {"host": "localhost"}
+        config = StackConfig.for_session()
+        ValuesConfig.commit_section(config, self._resolve(config))
+        assert config.tools["values_tool"] == _DEFAULTS
 
     def test_enter_keeps_a_stored_value(self, monkeypatch):
         self._answer(monkeypatch, {})
-        assert self._resolve(_stack(host="db", verbose=True)) == {"host": "db", "verbose": True}
+        config = _stack(host="db", verbose=True)
+        assert self._resolve(config) == {}
+        ValuesConfig.commit_section(config, {})
+        assert config.tools["values_tool"] == {"port": 8000, "host": "db", "verbose": True}
 
     def test_label_names_what_enter_leaves_in_effect(self, monkeypatch):
         seen = self._answer(monkeypatch, {})
@@ -155,22 +221,38 @@ class TestPrompts:
         )
         assert any(t.startswith("port") and t.endswith("[Enter = 8000]") for t in seen)
 
+    def test_unset_hint_is_shown_only_for_a_field_that_admits_none(self, monkeypatch):
+        seen = self._answer(monkeypatch, {})
+        self._resolve(_stack(port=1, verbose=True))
+        assert not any("unset" in t for t in seen if t.startswith(("port", "verbose")))
+
     def test_sensitive_value_is_not_shown(self, monkeypatch):
         seen = self._answer(monkeypatch, {})
         self._resolve(_stack(token=_SECRET))
         assert not any(_SECRET in t for t in seen)
+        assert any(
+            t.startswith("token") and t.endswith("[Enter = keep, type None to unset]") for t in seen
+        )
 
-    def test_bool_enter_leaves_it_unset(self, monkeypatch):
-        self._answer(monkeypatch, {})
-        assert "verbose" not in self._resolve()
+    def test_sensitive_input_is_hidden(self, monkeypatch):
+        hidden: dict[str, bool] = {}
+
+        def prompt(text, default="", hide_input=False, **kwargs):
+            hidden[text.split()[0]] = hide_input
+            return default
+
+        monkeypatch.setattr(typer, "prompt", prompt)
+        self._resolve()
+        assert hidden == {"port": False, "host": False, "verbose": False, "token": True}
 
     @pytest.mark.parametrize(("answer", "expected"), [("y", True), ("n", False)])
-    def test_bool_answer_is_stored_even_when_equal_to_default(self, monkeypatch, answer, expected):
+    def test_bool_answer_is_stored(self, monkeypatch, answer, expected):
         self._answer(monkeypatch, {"verbose": answer})
         assert self._resolve()["verbose"] is expected
 
-    def test_bool_invalid_answer_asks_again(self, monkeypatch):
-        replies = iter(["maybe", "y"])
+    @pytest.mark.parametrize("refused", ["maybe", "None"])
+    def test_bool_asks_again_on_an_invalid_answer(self, monkeypatch, refused):
+        replies = iter([refused, "y"])
         monkeypatch.setattr(
             typer,
             "prompt",
@@ -178,100 +260,26 @@ class TestPrompts:
         )
         assert self._resolve()["verbose"] is True
 
-    def test_typing_none_unsets_a_stored_value(self, monkeypatch):
-        self._answer(monkeypatch, {"host": "None"})
-        assert self._resolve(_stack(host="db", port=9000)) == {"port": 9000}
-
-    def test_typing_none_unsets_a_stored_bool(self, monkeypatch):
-        self._answer(monkeypatch, {"verbose": "None"})
-        assert "verbose" not in self._resolve(_stack(verbose=True))
-
-    def test_typing_none_is_removed_from_the_saved_section(self, monkeypatch):
+    def test_typing_none_unsets_an_optional_field(self, monkeypatch):
         self._answer(monkeypatch, {"host": "None"})
         config = _stack(host="db", port=9000)
+        assert self._resolve(config) == {"host": None}
         ValuesConfig.commit_section(config, self._resolve(config))
-        assert config.tools["values_tool"] == {"port": 9000}
-
-    def test_unset_hint_is_shown_only_for_a_stored_value(self, monkeypatch):
-        seen = self._answer(monkeypatch, {})
-        self._resolve(_stack(host="db"))
-        assert not any(t.startswith("port") and "unset" in t for t in seen)
-
-    def test_unset_hint_does_not_show_a_sensitive_value(self, monkeypatch):
-        seen = self._answer(monkeypatch, {})
-        self._resolve(_stack(token=_SECRET))
-        assert any(
-            t.startswith("token") and t.endswith("[Enter = keep, type None to unset]") for t in seen
-        )
+        assert config.tools["values_tool"] == {"port": 9000, "verbose": False}
 
 
-class AliasedConfig(PackageConfigBase):
-    tool_name: ClassVar[str] = "aliased_tool"
-    batch_size: int = Field(10, alias="batch")
-    workers: int = Field(1, validation_alias=AliasChoices("workers", "jobs"))
-
-
-class AliasedByNameConfig(PackageConfigBase):
-    model_config = ConfigDict(populate_by_name=True)
-    tool_name: ClassVar[str] = "aliased_by_name_tool"
-    batch_size: int = Field(10, alias="batch")
-
-
-class AliasedPathConfig(PackageConfigBase):
-    tool_name: ClassVar[str] = "aliased_path_tool"
-    batch_size: int = Field(10, validation_alias=AliasPath("options", "batch"))
-
-
-class TestAliases:
-    """A key a field accepts through an alias is known, read and kept."""
-
-    @staticmethod
-    def _stack(config_class: type[PackageConfigBase], **section: object) -> StackConfig:
-        return StackConfig.for_session(tools={config_class.tool_name: dict(section)})
-
-    @pytest.mark.parametrize("config_class", [AliasedConfig, AliasedByNameConfig])
-    def test_an_aliased_key_is_not_unknown(self, config_class):
-        assert config_class.unknown_keys(self._stack(config_class, batch=99)) == ()
-
-    def test_a_validation_alias_choice_is_not_unknown(self):
-        assert AliasedConfig.unknown_keys(self._stack(AliasedConfig, jobs=4)) == ()
-
-    def test_prune_keeps_aliased_keys(self):
-        config = self._stack(AliasedConfig, batch=99, jobs=4, legacy="x")
-        report = prune_unknown_keys(config, [AliasedConfig])
-        assert report.config.tools["aliased_tool"] == {"batch": 99, "jobs": 4}
-        assert report.removed == {"aliased_tool": ("legacy",)}
-
+class TestAliasesAreRefused:
     @pytest.mark.parametrize(
-        ("config_class", "stored", "saved"),
+        "declared",
         [
-            (AliasedConfig, "batch", "batch"),
-            (AliasedByNameConfig, "batch", "batch_size"),
-            (AliasedByNameConfig, "batch_size", "batch_size"),
+            Field(10, alias="batch"),
+            Field(10, validation_alias=AliasChoices("batch_size", "batch")),
+            Field(10, validation_alias=AliasPath("options", "batch")),
         ],
     )
-    def test_an_aliased_value_survives_a_configure_round_trip(self, config_class, stored, saved):
-        config = self._stack(config_class, **{stored: 99})
-        planned = plan_configure(config_class, config, {})
-        assert planned.tools[config_class.tool_name] == {saved: 99}
-        assert config_class.validate_candidate(planned).batch_size == 99
+    def test_an_aliased_field_fails_at_class_definition(self, declared):
+        with pytest.raises(TypeError, match="declares aliases on batch_size"):
 
-    def test_a_validation_alias_choice_is_read_and_kept(self):
-        config = self._stack(AliasedConfig, jobs=4)
-        planned = plan_configure(AliasedConfig, config, {})
-        assert planned.tools["aliased_tool"] == {"workers": 4}
-        assert AliasedConfig.validate_candidate(planned).workers == 4
-
-    def test_a_field_name_the_model_does_not_read_is_unknown(self):
-        config = self._stack(AliasedConfig, batch_size=99)
-        assert AliasedConfig.unknown_keys(config) == ("batch_size",)
-        assert plan_configure(AliasedConfig, config, {}).tools["aliased_tool"] == {"batch_size": 99}
-
-    def test_a_nested_alias_path_is_kept_untouched_and_not_pruned(self):
-        options = {"batch": 5, "other": 1}
-        config = self._stack(AliasedPathConfig, options=options)
-        assert AliasedPathConfig.unknown_keys(config) == ()
-        assert prune_unknown_keys(config, [AliasedPathConfig]).removed == {}
-        planned = plan_configure(AliasedPathConfig, config, {})
-        assert planned.tools["aliased_path_tool"] == {"options": options}
-        assert AliasedPathConfig.validate_candidate(planned).batch_size == 5
+            class AliasedConfig(PackageConfigBase):
+                tool_name: ClassVar[str] = "aliased_tool"
+                batch_size: int = declared

@@ -230,15 +230,17 @@ vector_store_name    = "vector_store"
 
 ### What is stored
 
-A section holds the values you set, not the package's defaults. A field that is absent takes the package's current default, so a package upgrade that changes a default reaches your installation. `omop-config configure` and `plan_configure()` write a field only if it was already stored, was passed as a flag or value, or was entered at a prompt:
-- Pressing Enter at a prompt leaves the field as it is
-- typing a value (even one equal to the default) stores it, and 
-- typing `None` removes a stored value so the field follows the package default again. 
-To pin a default, enter it explicitly.
+A section holds every value of the package, defaults included. `omop-config configure` writes each field that is not `None` under its own name, so the installation keeps the values it was configured with when a package upgrade changes a default. A package reads only what is stored: a missing optional field is `None`, and a missing field that does not accept `None` is an error naming the field and asking you to run `omop-config configure <tool>`. A package release that adds such a field therefore needs a reconfigure.
 
-A key a field accepts through an `alias` or `validation_alias` counts as declared. It is read, kept and saved under the name the package's model reads it from.
+At a prompt, connection, database, model and package fields behave the same:
 
-Keys that the installed package does not declare are kept when the section is rewritten, because another environment or a newer package version may use them. `omop-config configure` names them after saving. `omop-config prune` lists them for every installed package, and `omop-config prune --apply` removes them. Pruning with an older package version removes keys that a newer version uses, so check the list first.
+- Enter keeps the stored value, or takes the default when nothing is stored.
+- Typing a value stores it.
+- Typing `None` unsets a field that accepts `None`, and its key is removed. A sensitive field hides what is typed.
+
+`omop-config configure <tool> --defaults` does the same without prompting, which suits CI and container builds. A package field cannot declare an `alias` or `validation_alias`. A renamed field is a breaking change that needs a reconfigure.
+
+Keys that are not fields of the installed package are kept, because another environment or a newer package version may use them. `omop-config configure` names them after saving. `omop-config prune` lists them for every installed package, and `omop-config prune --apply` removes them. Pruning with an older package version removes keys that a newer version uses, so check the list first.
 
 ---
 

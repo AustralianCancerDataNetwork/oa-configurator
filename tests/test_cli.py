@@ -7,6 +7,7 @@ from typing import Annotated, ClassVar
 import pytest
 import typer
 from pydantic import Field
+from pydantic.fields import FieldInfo
 from typer.testing import CliRunner
 
 from oa_configurator import (
@@ -691,9 +692,8 @@ class TestModelsAdd:
             isolated_config,
             StackConfig.for_session(providers={"p": ProviderConfig(provider="ollama")}),
         )
-        answers = iter(["p", "local-chat", "768", "", ""])
+        answers = iter(["p", "local-chat", "768", "", "", "n", "", "", ""])  # declines embeddings
         monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: next(answers))
-        monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: False)  # declines embeddings
         result = runner.invoke(cli.app, ["models", "add", "m"])
         assert result.exit_code == 1
         assert "embedding_dim requires embeddings=true" in result.stderr
@@ -710,7 +710,13 @@ class TestResolveRef:
             providers={"p": ProviderConfig(provider="ollama")},
             models={"m": ModelConfig(provider="p", model="local-chat")},
         )
-        result = _resolve_ref("embedding_model_name", "desc", ModelConfig, config, default_name="m")
+        result = _resolve_ref(
+            "embedding_model_name",
+            FieldInfo(description="desc"),
+            ModelConfig,
+            config,
+            default_name="m",
+        )
         assert result == "m"
         assert set(config.models) == {"m"}
         assert set(config.providers) == {"p"}
@@ -718,7 +724,7 @@ class TestResolveRef:
     def test_new_never_reuses_existing_name(self, monkeypatch, capsys):
         """Choosing 'new' with the default name already taken offers no
         default, and a taken name is asked for again."""
-        typed = iter(["new", "", "m", "fresh"])
+        typed = iter(["new", "", "m", "fresh", "", "local-chat"])
         defaults = []
 
         def fake_prompt(text, default=None, **_):
@@ -735,7 +741,13 @@ class TestResolveRef:
             providers={"p": ProviderConfig(provider="ollama")},
             models={"m": ModelConfig(provider="p", model="local-chat")},
         )
-        result = _resolve_ref("embedding_model_name", "desc", ModelConfig, config, default_name="m")
+        result = _resolve_ref(
+            "embedding_model_name",
+            FieldInfo(description="desc"),
+            ModelConfig,
+            config,
+            default_name="m",
+        )
         assert result == "fresh"
         assert defaults == [None, None]
         assert "already exists" in capsys.readouterr().err
@@ -756,12 +768,12 @@ class TestResolveRef:
                 "",  # model: query_prefix
             ]
         )
-        monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: next(answers))
+        monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: next(answers, ""))
         monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: True)
         config = StackConfig.for_session()
         result = _resolve_ref(
             "embedding_model_name",
-            "desc",
+            FieldInfo(description="desc"),
             ModelConfig,
             config,
             default_name="new-model",
@@ -784,7 +796,7 @@ class TestResolveRef:
         with pytest.raises(ConfigIssuesError) as exc_info:
             _resolve_ref(
                 "test_cdm_db",
-                "desc",
+                FieldInfo(description="desc"),
                 CDMDatabaseConfig,
                 config,
                 default_name="prod_db",
@@ -813,7 +825,7 @@ class TestResolveRef:
         with pytest.raises(ConfigIssuesError) as exc_info:
             _resolve_ref(
                 "cdm_db",
-                "desc",
+                FieldInfo(description="desc"),
                 CDMDatabaseConfig,
                 config,
                 default_name="test_db",
@@ -848,9 +860,9 @@ def _prompt_sqlite_defaults(text, default="", **kwargs):
     for a freshly-created ConnectionConfig's two required-in-combination
     fields, echoes every other field's offered default.
     """
-    if text.startswith("SQLAlchemy dialect string"):
+    if text.startswith("dialect"):
         return "sqlite"
-    if text.startswith("Database name on the server"):
+    if text.startswith("database_name"):
         return ":memory:"
     return default
 
@@ -942,7 +954,7 @@ class TestRunConfigurePackage:
         DemoConfig.run_configure({}, interactive=True)
 
         config = load_stack_config(isolated_config)
-        assert config.tools["demo_tool"]["cdm_db"] == "cdm_db"
+        assert config.tools["demo_tool"] == {"cdm_db": "cdm_db", "backend": "default_backend"}
         assert "cdm_db" in config.databases
         database = config.databases["cdm_db"]
         assert isinstance(database, CDMDatabaseConfig)
@@ -950,9 +962,6 @@ class TestRunConfigurePackage:
         assert database.cdm_schema is None
         # vocab_connection is optional, so it is never auto-created
         assert database.vocab_connection is None
-        # both optional databases were declined, so neither was written
-        assert "test_cdm_db" not in config.tools["demo_tool"]
-        assert "secondary_db" not in config.tools["demo_tool"]
 
     def test_interactive_declines_optional_non_test_database(self, isolated_config, monkeypatch):
         """A plain Optional RefTo field (is_test=False) gets the same
@@ -965,7 +974,7 @@ class TestRunConfigurePackage:
         DemoConfig.run_configure({}, interactive=True)
 
         config = load_stack_config(isolated_config)
-        assert "secondary_db" not in config.tools["demo_tool"]
+        assert "secondary_db" not in config.tools.get("demo_tool", {})
 
     def test_interactive_opts_into_optional_non_test_database(self, isolated_config, monkeypatch):
         """Accepting the skip prompt for a non-test Optional RefTo field
@@ -996,7 +1005,7 @@ class TestRunConfigurePackage:
 
         def prompt(text, default="", **kwargs):
             seen[text] = seen.get(text, 0) + 1
-            if text.startswith("Hostname") and seen[text] == 2:
+            if text.startswith("host ") and seen[text] == 2:
                 return "test-host"
             return _prompt_sqlite_defaults(text, default, **kwargs)
 
@@ -1043,9 +1052,7 @@ class TestRunConfigurePackage:
 
         DemoConfig.run_configure({}, interactive=True)
 
-        assert any(
-            label.endswith("[Enter = first_value, type None to unset]") for label in seen_labels
-        )
+        assert any(label.endswith("[Enter = first_value]") for label in seen_labels)
         config = load_stack_config(isolated_config)
         assert config.tools["demo_tool"]["backend"] == "second_value"
 
@@ -1076,9 +1083,44 @@ class TestRunConfigurePackage:
 
         DemoConfig.run_configure({}, interactive=True)
 
-        assert seen_defaults["  Point to an existing entry, or 'new' to create one"] == "cdm_db"
+        assert seen_defaults["  Point to an existing entry, 'new' to create one"] == "cdm_db"
         config = load_stack_config(isolated_config)
         assert config.tools["demo_tool"]["cdm_db"] == "cdm_db"
+
+    @pytest.mark.parametrize(("answer", "expected"), [("", "main"), ("None", None)])
+    def test_reference_field_enter_keeps_and_none_unsets(
+        self, isolated_config, monkeypatch, answer, expected
+    ):
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                connections={
+                    "db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                },
+                databases={
+                    "cdm_db": CDMDatabaseConfig(connection="db"),
+                    "main": CDMDatabaseConfig(connection="db"),
+                },
+                tools={"demo_tool": {"secondary_db": "main"}},
+            ),
+        )
+
+        references: list[str] = []
+
+        def prompt(text, default="", **kwargs):
+            if text.startswith("  Point"):
+                references.append(text)
+                if len(references) == 2:  # cdm_db is asked first, then secondary_db
+                    return answer or default
+            return default
+
+        monkeypatch.setattr(cli.typer, "prompt", prompt)
+        monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: False)
+
+        DemoConfig.run_configure({}, interactive=True)
+
+        config = load_stack_config(isolated_config)
+        assert config.tools.get("demo_tool", {}).get("secondary_db") == expected
 
     def test_non_interactive_one_shot_creates_database_and_connection(self, isolated_config):
         """--set-style nested flags create the whole reference chain (a new
@@ -1188,6 +1230,33 @@ class TestConfigureSetFlag:
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert "--cdm-db" in result.output
         assert "--set" in result.output
+
+    def test_defaults_flag_writes_every_default_without_prompting(
+        self, isolated_config, monkeypatch
+    ):
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                connections={
+                    "db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                },
+                databases={"cdm_db": CDMDatabaseConfig(connection="db")},
+                tools={"demo_tool": {"backend": "stored"}},
+            ),
+        )
+
+        class FakeEP:
+            name = "demo_tool"
+
+            def load(self):
+                return DemoConfig
+
+        monkeypatch.setattr(cli, "package_entry_points", lambda: [FakeEP()])
+        monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: pytest.fail("prompted"))
+        result = runner.invoke(cli.app, ["configure", "demo_tool", "--defaults"])
+        assert result.exit_code == 0, result.output
+        config = load_stack_config(isolated_config)
+        assert config.tools["demo_tool"] == {"backend": "stored", "cdm_db": "cdm_db"}
 
     def test_set_flag_clashing_with_same_field_flag_fails(self, isolated_config, monkeypatch):
         """--cdm-db and --set cdm_db.* both target the cdm_db field: must be
@@ -1484,7 +1553,13 @@ class TestExitOnConfigIssues:
             databases={"test_db": CDMDatabaseConfig(connection="test_conn")},
         )
         with pytest.raises(typer.Exit) as exc_info, _exit_on_config_issues():
-            _resolve_ref("cdm_db", "d", CDMDatabaseConfig, config, default_name="test_db")
+            _resolve_ref(
+                "cdm_db",
+                FieldInfo(description="d"),
+                CDMDatabaseConfig,
+                config,
+                default_name="test_db",
+            )
         assert exc_info.value.exit_code == 1
         err = capsys.readouterr().err
         assert "DANGER" in err

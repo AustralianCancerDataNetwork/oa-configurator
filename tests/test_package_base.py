@@ -49,35 +49,15 @@ class TestPackageConfigBase:
         assert sample.backend == "custom"
         assert sample.file_path == "/data"
 
-    def test_resolve_package_config_uses_defaults_when_tool_missing(self):
-        cfg = StackConfig.for_session()
-        sample = Resolver(cfg).resolve_package_config(SampleConfig)
-        assert sample.backend == "default_backend"
-        assert sample.file_path is None
+    @pytest.mark.parametrize("tools", [{}, {"sample_tool": {}}])
+    def test_resolve_package_config_refuses_an_unconfigured_field(self, tools):
+        cfg = StackConfig.for_session(tools=tools)
+        with pytest.raises(ConfigurationError, match=r"\[tools\.sample_tool\] is missing backend"):
+            Resolver(cfg).resolve_package_config(SampleConfig)
 
-    def test_resolve_package_config_uses_defaults_when_extra_empty(self):
-        cfg = StackConfig.for_session(tools={"sample_tool": {}})
-        sample = Resolver(cfg).resolve_package_config(SampleConfig)
-        assert sample.backend == "default_backend"
-
-    def test_to_extra_dict_excludes_none(self):
-        sample = SampleConfig(backend="custom", file_path=None)
-        d = sample.to_extra_dict()
-        assert d == {"backend": "custom"}
-        assert "file_path" not in d
-
-    def test_to_extra_dict_includes_set_values(self):
-        sample = SampleConfig(backend="custom", file_path="/data")
-        d = sample.to_extra_dict()
-        assert d == {"backend": "custom", "file_path": "/data"}
-
-    def test_round_trip(self):
-        original = SampleConfig(backend="sqlitevec", file_path="/embeddings")
-        extra = original.to_extra_dict()
-        cfg = StackConfig.for_session(tools={"sample_tool": extra})
-        restored = Resolver(cfg).resolve_package_config(SampleConfig)
-        assert restored.backend == "sqlitevec"
-        assert restored.file_path == "/embeddings"
+    def test_resolve_package_config_reads_an_unstored_optional_field_as_none(self):
+        cfg = StackConfig.for_session(tools={"sample_tool": {"backend": "custom"}})
+        assert Resolver(cfg).resolve_package_config(SampleConfig).file_path is None
 
     def test_subclass_must_set_tool_name(self):
         with pytest.raises((AttributeError, TypeError)):
@@ -112,7 +92,15 @@ def _validated_stack(tool_values: dict[str, Any]) -> StackConfig:
     return StackConfig.for_session(
         connections={"db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")},
         databases={"cdm_db": CDMDatabaseConfig(connection="db")},
-        tools={"validated_tool": tool_values},
+        tools={
+            "validated_tool": {
+                "port": 8000,
+                "workers": 1,
+                "max_workers": 4,
+                "limits": {"batch_size": 10},
+                **tool_values,
+            }
+        },
     )
 
 
@@ -154,7 +142,15 @@ class TestPackageCandidateValidation:
         cfg = StackConfig.for_session(
             connections={"db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")},
             databases={"generic": GenericDatabaseConfig(connection="db")},
-            tools={"validated_tool": {"cdm_db": "generic"}},
+            tools={
+                "validated_tool": {
+                    "cdm_db": "generic",
+                    "port": 8000,
+                    "workers": 1,
+                    "max_workers": 4,
+                    "limits": {"batch_size": 10},
+                }
+            },
         )
 
         with pytest.raises(ConfigurationError, match="requires a CDMDatabaseConfig"):
@@ -499,12 +495,13 @@ class TestRefToPackageField:
         cfg = StackConfig.for_session(
             connections={"db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")},
             databases={"cdm_db": CDMDatabaseConfig(connection="db")},
+            tools={"database_user_tool": {"cdm_db": "cdm_db"}},
         )
         result = Resolver(cfg).resolve_package_config(DatabaseUserConfig)
         assert result.cdm_db == "cdm_db"
 
     def test_raises_when_referenced_database_missing(self):
-        cfg = StackConfig.for_session()
+        cfg = StackConfig.for_session(tools={"database_user_tool": {"cdm_db": "cdm_db"}})
         with pytest.raises(ConfigurationError) as exc_info:
             Resolver(cfg).resolve_package_config(DatabaseUserConfig)
         msg = str(exc_info.value)
@@ -515,12 +512,15 @@ class TestRefToPackageField:
         cfg = StackConfig.for_session(
             providers={"p": ProviderConfig(provider="ollama")},
             models={"embed-default": ModelConfig(provider="p", model="nomic-embed-text")},
+            tools={"embedding_tool": {"embedding_model_name": "embed-default"}},
         )
         result = Resolver(cfg).resolve_package_config(EmbeddingConfig)
         assert result.embedding_model_name == "embed-default"
 
     def test_raises_when_referenced_model_missing(self):
-        cfg = StackConfig.for_session()
+        cfg = StackConfig.for_session(
+            tools={"embedding_tool": {"embedding_model_name": "embed-default"}}
+        )
         with pytest.raises(ConfigurationError) as exc_info:
             Resolver(cfg).resolve_package_config(EmbeddingConfig)
         msg = str(exc_info.value)
@@ -529,21 +529,25 @@ class TestRefToPackageField:
 
 
 class OtherDatabaseUserConfig(PackageConfigBase):
-    """A second, unrelated package whose field happens to default to the
-    same database name as DatabaseUserConfig. No import of that class."""
+    """A second, unrelated package whose field names the same database as
+    DatabaseUserConfig. No import of that class."""
 
     tool_name: ClassVar[str] = "other_database_user_tool"
     cdm_database: Annotated[str, RefTo(CDMDatabaseConfig)] = "cdm_db"
 
 
 class TestConventionBasedSharing:
-    """Two packages share a database purely by their fields' default values
-    matching. No cross-package reference object of any kind is involved."""
+    """Two packages share a database purely by their stored values matching.
+    No cross-package reference object of any kind is involved."""
 
     def test_two_packages_resolve_to_the_same_database(self):
         cfg = StackConfig.for_session(
             connections={"db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")},
             databases={"cdm_db": CDMDatabaseConfig(connection="db")},
+            tools={
+                "database_user_tool": {"cdm_db": "cdm_db"},
+                "other_database_user_tool": {"cdm_database": "cdm_db"},
+            },
         )
         a = Resolver(cfg).resolve_package_config(DatabaseUserConfig)
         b = Resolver(cfg).resolve_package_config(OtherDatabaseUserConfig)
@@ -593,6 +597,7 @@ class TestIsTestOnlyMatchEnforcement:
                 )
             },
             databases={"test_cdm_db": CDMDatabaseConfig(connection="prod")},
+            tools={"needs_test_db_tool": {"test_cdm_db": "test_cdm_db"}},
         )
 
         class NeedsTestDb(PackageConfigBase):
@@ -612,6 +617,7 @@ class TestIsTestOnlyMatchEnforcement:
                 )
             },
             databases={"cdm_db": CDMDatabaseConfig(connection="test_conn")},
+            tools={"needs_prod_db_tool": {"cdm_db": "cdm_db"}},
         )
 
         class NeedsProdDb(PackageConfigBase):
@@ -629,6 +635,7 @@ class TestIsTestOnlyMatchEnforcement:
                 )
             },
             databases={"test_cdm_db": CDMDatabaseConfig(connection="test_conn")},
+            tools={"matching_test_db_tool": {"test_cdm_db": "test_cdm_db"}},
         )
 
         class NeedsTestDb(PackageConfigBase):
@@ -648,6 +655,7 @@ class TestIsTestOnlyMatchEnforcement:
                 )
             },
             databases={"cdm_db": CDMDatabaseConfig(connection="prod")},
+            tools={"matching_prod_db_tool": {"cdm_db": "cdm_db"}},
         )
 
         class NeedsProdDb(PackageConfigBase):
@@ -692,6 +700,7 @@ class TestIsTestOnlyMatchEnforcement:
             },
             databases={"emb_db": GenericDatabaseConfig(connection="test_conn")},
             vector_stores={"vs": VectorStoreConfig(backend_type="pgvector", database="emb_db")},
+            tools={"vector_store_test_tool": {"vector_store_name": "vs"}},
         )
 
         class NeedsTestVectorStore(PackageConfigBase):
@@ -710,6 +719,7 @@ class TestIsTestOnlyMatchEnforcement:
             },
             databases={"emb_db": GenericDatabaseConfig(connection="prod_conn")},
             vector_stores={"vs": VectorStoreConfig(backend_type="pgvector", database="emb_db")},
+            tools={"vector_store_test_tool_2": {"vector_store_name": "vs"}},
         )
 
         class NeedsTestVectorStore(PackageConfigBase):
@@ -734,6 +744,7 @@ class TestRefToAbstractDatabaseConfigRejected:
         cfg = StackConfig.for_session(
             connections={"db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")},
             databases={"cdm_db": CDMDatabaseConfig(connection="db")},
+            tools={"bad_tool": {"cdm_db": "cdm_db"}},
         )
         with pytest.raises(UnknownRefTarget) as exc_info:
             Resolver(cfg).resolve_package_config(BadConfig)
@@ -786,7 +797,7 @@ class TestResolveFieldsPlainFieldHandling:
         assert seen_defaults["required_value"] == ""
         assert extra["required_value"] == "configured"
 
-    def test_dict_field_is_not_prompted_and_carries_over_stored_value(self, monkeypatch):
+    def test_dict_field_is_not_prompted_and_left_as_stored(self, monkeypatch):
         cfg = StackConfig.for_session(tools={"dict_field_tool": {"configuration": {"k": "v"}}})
         # If this field were free-text prompted, this monkeypatch would be hit and fail the test.
         monkeypatch.setattr(
@@ -794,8 +805,7 @@ class TestResolveFieldsPlainFieldHandling:
             "prompt",
             lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not prompt")),
         )
-        extra = DictFieldConfig.resolve_fields(cfg, set_dict={}, interactive=True)
-        assert extra["configuration"] == {"k": "v"}
+        assert DictFieldConfig.resolve_fields(cfg, set_dict={}, interactive=True) == {}
 
 
 class MixedFieldConfig(PackageConfigBase):
@@ -806,11 +816,7 @@ class MixedFieldConfig(PackageConfigBase):
 
 class TestResolveFieldsStaleRefFallback:
     def test_one_dangling_ref_does_not_wipe_other_stored_fields(self):
-        """resolve_package_config raises on the dangling cdm_db ref, so the
-        except branch's fallback is what resolve_fields actually sees. In that case,
-        it must preserve the raw stored section (backend included), not
-        reset to an empty dict and lose every other already-configured
-        field along with the one broken one."""
+        """Resolving a section with a dangling ref changes nothing stored."""
         cfg = StackConfig.for_session(
             tools={
                 "mixed_field_tool": {
@@ -819,8 +825,8 @@ class TestResolveFieldsStaleRefFallback:
                 }
             },
         )
-        extra = MixedFieldConfig.resolve_fields(cfg, set_dict={}, interactive=False)
-        assert extra["backend"] == "custom_value"
+        assert MixedFieldConfig.resolve_fields(cfg, set_dict={}, interactive=False) == {}
+        assert cfg.tools["mixed_field_tool"]["backend"] == "custom_value"
 
 
 class TestResolveFieldsUnrecognizedKeys:

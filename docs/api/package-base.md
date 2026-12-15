@@ -16,13 +16,13 @@ Planning never reads or writes the active configuration file. The returned candi
 
 ## Defaults and unknown keys
 
-A planned section stores only fields that are already stored, were passed in the proposal, or were reached through a `RefTo` field. Defaults used to validate are not written, so a later change of a package default still reaches the installation. Stored keys that the package does not declare are kept unchanged.
+A planned section holds every field that is not `None`: the proposed values, the stored ones, and the class default for any other field. Stored keys that are not fields are left as they are.
 
-Use `plan_package_config()` when the caller needs to tell these apart. It returns a `PackagePlan` with the candidate stack, `defaulted_fields` (fields that take their class default) and `unknown_fields` (stored keys the package does not declare). Only names are reported, never values, and the repr of the plan leaves out the stack. `plan_configure()` returns just the candidate stack.
+`PackageConfigBase.unknown_keys()` names those keys, with a dotted path for a key inside the table of a nested model field (e.g. `llm.old_key`). Only names are reported, never values.
 
 ## Remove unknown keys
 
-`prune_unknown_keys()` takes a stack and the installed package classes and returns a `PruneReport` with a validated copy of the stack without the keys those classes do not declare, and the removed names per tool. It does not alter the input and writes nothing. Sections without a class in the list are left alone. The CLI equivalent is `omop-config prune`, which only lists until `--apply` is passed.
+`prune_unknown_keys()` takes a stack and the installed package classes and returns a `PruneReport` with a validated copy of the stack without the keys that are not fields of those classes, and the removed names per tool. It does not alter the input and writes nothing. Sections without a class in the list are left alone. The CLI equivalent is `omop-config prune`, which only lists until `--apply` is passed.
 
 ::: oa_configurator.package_base.PackageConfigBase
 
@@ -35,10 +35,6 @@ Use `plan_package_config()` when the caller needs to tell these apart. It return
 ::: oa_configurator.package_base.StackConfigInvalidError
 
 ::: oa_configurator.package_base.plan_configure
-
-::: oa_configurator.package_base.plan_package_config
-
-::: oa_configurator.package_base.PackagePlan
 
 ::: oa_configurator.package_base.prune_unknown_keys
 

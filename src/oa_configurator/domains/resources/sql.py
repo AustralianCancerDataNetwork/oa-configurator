@@ -15,10 +15,12 @@ import ipaddress
 import logging
 import re
 import socket
+import string
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Final, overload
 
 import sqlalchemy as sa
@@ -133,6 +135,10 @@ class DialectProfile:
         same physical database. False for a dialect that rejects such a
         key outright, even though two distinct logical tags may still
         share one physical schema and need no cross-schema key at all.
+    folds_schema_names : bool
+        Whether the dialect folds schema names to lowercase, quoted or not,
+        so that differently cased spellings name one schema. Only ASCII
+        letters are folded.
     """
 
     system_schemas: frozenset[str]
@@ -143,7 +149,10 @@ class DialectProfile:
     reflected_type_names: dict[str, str] = field(default_factory=dict)
     schema_names_are_catalog_qualified: bool = False
     supports_cross_schema_fks: bool = True
+    folds_schema_names: bool = False
 
+
+_ASCII_LOWERCASE: Final = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 _DIALECT_PROFILES: dict[str, DialectProfile] = {
     Dialect.POSTGRESQL: DialectProfile(
@@ -185,6 +194,7 @@ _DIALECT_PROFILES: dict[str, DialectProfile] = {
         },
         schema_names_are_catalog_qualified=True,
         supports_cross_schema_fks=False,
+        folds_schema_names=True,
     ),
 }
 
@@ -466,6 +476,33 @@ def supports_schemas(bindable: Bindable | str) -> bool:
     return _profile_for(dialect_name).supports_schemas
 
 
+def default_schema(bindable: Bindable | str) -> str | None:
+    """The dialect's own default schema name, or None when it has none fixed.
+
+    Parameters
+    ----------
+    bindable : Engine | Connection | Session | str
+        A live bindable, or a dialect name directly.
+    """
+    dialect_name = bindable if isinstance(bindable, str) else _as_bind(bindable).dialect.name
+    return _profile_for(dialect_name).default_schema
+
+
+def fold_schema_name(schema: str, dialect_name: str) -> str:
+    """*schema* as the dialect identifies it, so equal results name one schema.
+
+    Parameters
+    ----------
+    schema : str
+        A physical schema name.
+    dialect_name : str
+        Dialect name, such as "duckdb".
+    """
+    if not _profile_for(dialect_name).folds_schema_names:
+        return schema
+    return schema.translate(_ASCII_LOWERCASE)
+
+
 def schema_if_supported(physical_schema: str | None, bindable: Bindable | str) -> str | None:
     """physical_schema if bindable's dialect has a genuine multi-schema concept, else None."""
     return physical_schema if supports_schemas(bindable) else None
@@ -553,7 +590,11 @@ def connection_key(url: sa.URL) -> str:
     str
         ``"<host>:<port>/<database>"``, empty parts left blank.
     """
-    port = canonical_port(url.get_backend_name(), url.port)
+    backend = url.get_backend_name()
+    if url.host is None and not requires_host(backend) and not is_ephemeral_url(url):
+        # A file database is identified by its resolved path, not by how it is spelled.
+        return f":/{Path(url.database or '').expanduser().resolve()}"
+    port = canonical_port(backend, url.port)
     return f"{canonical_host(url.host) or ''}:{port or ''}/{url.database or ''}"
 
 

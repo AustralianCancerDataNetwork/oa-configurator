@@ -19,10 +19,11 @@ import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TypeGuard
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from .sql import (
@@ -130,6 +131,14 @@ class SchemaRegistryOutdatedError(RuntimeError):
     """The schema_registry table on a connection predates its current layout."""
 
 
+class SchemaRegistryAccessError(RuntimeError):
+    """The login of a connection cannot register its schema claims.
+
+    Registering writes the schema_registry table and creates a missing
+    schema, so the login needs write access to the registry.
+    """
+
+
 class UnregisteredSchemaTagError(RuntimeError):
     """A schema_tag fell through to a literal physical schema that was
     never registered on this connection.
@@ -143,6 +152,13 @@ class CrossDatabaseStatementError(RuntimeError):
     fail: a leftover copy of the remote table on this database satisfies it
     and returns stale rows instead of an error.
     """
+
+
+def is_insufficient_privilege(error: BaseException) -> TypeGuard[DBAPIError]:
+    """True if *error* is a database error for a missing privilege (SQLSTATE 42501)."""
+    if not isinstance(error, DBAPIError):
+        return False
+    return (getattr(error.orig, "sqlstate", None) or getattr(error.orig, "pgcode", None)) == "42501"
 
 
 def find_table_in_other_schemas(

@@ -615,7 +615,7 @@ class TestCloneEntry:
     def test_database_clone_unchanged_is_refused_by_validation(self):
         cfg = _pg_stack()
 
-        with pytest.raises(ConfigurationError, match="same physical connection"):
+        with pytest.raises(ConfigurationError, match="cannot share a schema"):
             clone_entry(cfg, "databases", "cdm_db", "cdm_copy")
 
     def test_test_database_use_case_is_two_pure_calls(self):
@@ -741,7 +741,7 @@ class TestDeleteEntry:
         cfg = _pg_stack(
             databases={
                 "cdm_db": CDMDatabaseConfig(connection="prod"),
-                "other": GenericDatabaseConfig(connection="prod"),
+                "other": GenericDatabaseConfig(connection="prod", schema_name="other"),
             },
             tools={"db_tool": {"cdm_db": "other"}},
         )

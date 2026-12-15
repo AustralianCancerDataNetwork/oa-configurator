@@ -7,6 +7,7 @@ All tests use StackConfig.for_session() or tmp_path.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import socket
 
 import pytest
@@ -51,6 +52,27 @@ _FIELD_BY_DIALECT = {
 assert set(_FIELD_BY_DIALECT) == {param.values[0] for param in DIALECT_PARAMS}, (
     "_FIELD_BY_DIALECT is missing an entry for a dialect DIALECT_PARAMS now covers."
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolated_logger_state():
+    """Undo what a test does to the loggers' handlers, level and propagation.
+
+    ``configure_logging`` turns propagation off for its namespaces. Left that way,
+    later tests using ``caplog`` see nothing, since its handler sits on the root logger.
+    """
+    manager = logging.getLogger().manager
+    saved = {
+        name: (logger.handlers[:], logger.level, logger.propagate)
+        for name, logger in manager.loggerDict.items()
+        if isinstance(logger, logging.Logger)
+    }
+    yield
+    for name, logger in manager.loggerDict.items():
+        if isinstance(logger, logging.Logger):
+            logger.handlers, logger.level, logger.propagate = saved.get(
+                name, ([], logging.NOTSET, True)
+            )
 
 
 def registry_row(

@@ -814,7 +814,11 @@ class TestResolveWithRoleSchemas:
 
         name = f"{pg_db.resolved.name}_generic"
         resolver = Resolver.from_active_config().with_overrides(
-            databases={name: GenericDatabaseConfig(connection=pg_db.resolved.connection.name)}
+            databases={
+                name: GenericDatabaseConfig(
+                    connection=pg_db.resolved.connection.name, schema_name="generic_entry"
+                )
+            }
         )
         with pytest.raises(ValueError, match="VOCAB"):
             resolve_with_role_schemas(
@@ -940,7 +944,11 @@ class TestScopedTestSchema:
 
         name = f"{pg_db.resolved.name}_generic"
         resolver = Resolver.from_active_config().with_overrides(
-            databases={name: GenericDatabaseConfig(connection=pg_db.resolved.connection.name)}
+            databases={
+                name: GenericDatabaseConfig(
+                    connection=pg_db.resolved.connection.name, schema_name="generic_entry"
+                )
+            }
         )
         with scoped_test_schema(
             resolver.resolve_database(name), prefix="ttest_generic", resolver=resolver

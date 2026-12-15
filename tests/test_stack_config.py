@@ -296,30 +296,13 @@ class TestEntryExclusivity:
         )
         assert set(cfg.connections) == {"a", "b"}
 
-    def test_two_cdm_entries_sharing_a_primary_connection_raise(self):
-        with pytest.raises(ValueError, match="both CDM entries on the same physical connection"):
+    def test_two_cdm_entries_sharing_a_primary_connection_and_schema_raise(self):
+        with pytest.raises(ValueError, match="cannot share a schema"):
             StackConfig.for_session(
                 connections={"c": self._pg()},
                 databases={
                     "cdm_a": CDMDatabaseConfig(connection="c", cdm_schema="a"),
-                    "cdm_b": CDMDatabaseConfig(connection="c", cdm_schema="b"),
-                },
-            )
-
-    def test_two_vector_stores_sharing_a_connection_raise(self):
-        from oa_configurator.domains.resources.schema import GenericDatabaseConfig
-        from oa_configurator.domains.vector_stores.schema import VectorStoreConfig
-
-        with pytest.raises(ValueError, match="both backed by the same physical connection"):
-            StackConfig.for_session(
-                connections={"c": self._pg()},
-                databases={
-                    "db_a": GenericDatabaseConfig(connection="c", schema_name="emb_a"),
-                    "db_b": GenericDatabaseConfig(connection="c", schema_name="emb_b"),
-                },
-                vector_stores={
-                    "vs_a": VectorStoreConfig(backend_type="pgvector", database="db_a"),
-                    "vs_b": VectorStoreConfig(backend_type="pgvector", database="db_b"),
+                    "cdm_b": CDMDatabaseConfig(connection="c", cdm_schema="a"),
                 },
             )
 
@@ -360,24 +343,6 @@ class TestEntryExclusivity:
             },
         )
         assert {"cdm_a", "cdm_b"} <= set(cfg.databases)
-
-    def test_vocab_connection_coinciding_with_anothers_primary_warns_not_raises(self, caplog):
-        """Allowed and drift-safe (the registry keys Role-tag rows per
-        entry), but surprising enough -- most likely a copy-paste/typo --
-        to deserve a loud warning rather than silent acceptance."""
-        import logging
-
-        with caplog.at_level(logging.WARNING, logger="oa_configurator.stack_config"):
-            StackConfig.for_session(
-                connections={"a": self._pg(host="a"), "b": self._pg(host="b")},
-                databases={
-                    "cdm_a": CDMDatabaseConfig(
-                        connection="a", vocab_connection="b", cdm_schema="a"
-                    ),
-                    "cdm_b": CDMDatabaseConfig(connection="b", cdm_schema="b"),
-                },
-            )
-        assert any("physically coincides" in record.message for record in caplog.records)
 
     def test_non_split_cdm_own_primary_equals_own_vocab_does_not_warn(self, caplog):
         import logging
@@ -438,9 +403,7 @@ class TestEntryExclusivity:
         assert set(cfg.connections) == {"a", "b"}
 
     def test_two_entries_sharing_a_connection_and_schema_raise(self):
-        """The static half of the schema-collision check:
-        StackConfig._check_no_schema_collision_on_one_connection()."""
-        with pytest.raises(ValueError, match="declare the same physical schema"):
+        with pytest.raises(ValueError, match="cannot share a schema"):
             StackConfig.for_session(
                 connections={"c": self._pg()},
                 databases={

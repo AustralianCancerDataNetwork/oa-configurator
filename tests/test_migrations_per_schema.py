@@ -34,8 +34,6 @@ from oa_configurator.migrations import (
     upgrade_or_stamp,
 )
 
-pytestmark = pytest.mark.duckdb
-
 _REVISION = '''"""Create one table named after the tags hosted in the schema."""
 
 import sqlalchemy as sa
@@ -89,6 +87,7 @@ def _is_new(bind, spec_at_schema) -> bool:
     return True
 
 
+@pytest.mark.duckdb
 class TestHostedSchemas:
     def test_each_schema_lists_the_tags_that_live_in_it(self, engine):
         assert hosted_schemas(engine) == {
@@ -121,7 +120,13 @@ class TestHostedSchemas:
         primary.dispose()
         vocab.dispose()
 
-    @pytest.mark.postgresql
+    def test_a_bind_not_built_by_create_engine_is_refused(self):
+        with pytest.raises(UnregisteredSchemaTagError, match="create_engine"):
+            hosted_schemas(sa.create_engine("sqlite://"))  # noqa: TID251
+
+
+@pytest.mark.postgresql
+class TestTwoLogins:
     def test_two_logins_on_one_database_each_host_their_own_roles(self, pg_db, cleanup_after_test):
         server = pg_db.connection.engine
         login = server.url
@@ -168,11 +173,8 @@ class TestHostedSchemas:
         primary.dispose()
         vocab.dispose()
 
-    def test_a_bind_not_built_by_create_engine_is_refused(self):
-        with pytest.raises(UnregisteredSchemaTagError, match="create_engine"):
-            hosted_schemas(sa.create_engine("sqlite://"))  # noqa: TID251
 
-
+@pytest.mark.duckdb
 class TestPerSchema:
     def test_each_schema_gets_its_own_version_table_and_hosted_tags(self, engine, spec):
         results = upgrade_or_stamp(spec, engine)
@@ -268,6 +270,7 @@ class TestPerSchema:
             upgrade(spec.at_schema("vocab", frozenset({"vocab"})), engine)
 
 
+@pytest.mark.duckdb
 class TestCli:
     def run(self, app, *args):
         return CliRunner().invoke(app, list(args))
@@ -304,6 +307,7 @@ class TestCli:
         assert current_revision(spec.at_schema("vocab"), engine) == "0001"
 
 
+@pytest.mark.duckdb
 class TestVersionTableName:
     def test_the_bare_alembic_name_is_refused(self, tmp_path):
         with pytest.raises(MigrationError, match="prefix followed by '_alembic_version'"):

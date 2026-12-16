@@ -35,6 +35,7 @@ __all__ = [
     "ensure_revision",
     "head_revision",
     "history",
+    "hosts",
     "new_revision",
     "pending",
     "revision_extra",
@@ -242,8 +243,8 @@ def upgrade(
     Parameters
     ----------
     spec_at_schema : SpecAtSchema
-        The spec at the schema to upgrade. Revisions read the tags it hosts
-        with ``revision_extra("hosted_tags")``.
+        The spec at the schema to upgrade. Revisions ask whether it hosts a
+        tag with :func:`hosts`.
     bind : Engine, Connection or Session
         Writable.
     target : str
@@ -357,6 +358,15 @@ def revision_extra(name: str) -> Any:
             f"This revision needs the '{name}' extra, which this run did not provide."
         )
     return extras[name]
+
+
+def hosts(schema_tag: str) -> bool:
+    """Return whether the schema the running migration is in hosts *schema_tag*.
+
+    Called from inside a revision's ``upgrade()`` or ``downgrade()``, so a
+    revision changes only the tables of the tags that live in that schema.
+    """
+    return schema_tag in revision_extra(HOSTED_TAGS)
 
 
 class RevisionState(StrEnum):

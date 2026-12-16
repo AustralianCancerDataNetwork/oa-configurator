@@ -1179,6 +1179,7 @@ class ResolvedDatabase:
             ),
         )
         local_roles = self.roles_on_connection(engine)
+        served_by = self.connection_for_role(role).physical_identity()
         role_claims = {
             schema_role: SchemaClaim(
                 schema_tag=schema_role.value,
@@ -1206,15 +1207,12 @@ class ResolvedDatabase:
                 EXECUTION_OPTION_DATABASE_CONFIG_NAME: self.name,
                 EXECUTION_OPTION_ROLE: role,
                 EXECUTION_OPTION_HOSTED_TAGS: frozenset(
-                    [r.value for r in local_roles]
-                    + [
-                        claim.schema_tag
-                        for claim in caller_claims
-                        if self.route_for_schema_tag(
-                            claim.schema_tag, vocab=Role.VOCAB, primary=Role.PRIMARY
-                        )
-                        in local_roles
+                    tag
+                    for tag in [
+                        *(r.value for r in local_roles),
+                        *(claim.schema_tag for claim in caller_claims),
                     ]
+                    if self.connection_for_schema_tag(tag).physical_identity() == served_by
                 ),
                 EXECUTION_OPTION_TEST_ONLY: connection_test_only,
             }

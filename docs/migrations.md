@@ -26,9 +26,9 @@ A package has one chain of revisions. The revision is a fact about a schema, so 
 
 ## Schemas an engine hosts
 
-`hosted_schemas(bind)` lists the physical schemas an engine built by `create_engine()` hosts, each with the schema tags that live there. A colocated CDM entry is one schema with the primary, results and vocab tags. A split entry has the vocab tag in its own schema on the vocab engine. A schema claim adds its tag to the schema it names. A bind that `create_engine()` did not build hosts the connection's default schema with no tags, and SQLite has the one schema `None`.
+`hosted_schemas(bind)` lists the physical schemas an engine built by `create_engine()` hosts, each with the schema tags that live there. A colocated CDM entry is one schema with the primary, results and vocab tags. A split entry has the vocab tag in its own schema on the vocab engine. An engine hosts only the tags of the connection it logs in as, so with two logins on one database each engine versions only its own schemas. A schema claim adds its tag to the schema it names. A bind that `create_engine()` did not build hosts the connection's default schema with no tags, and SQLite has the one schema `None`.
 
-`spec.at_each_schema(bind)` gives the spec at each of those schemas that hosts one of its `schema_tags`, and `spec.at_schema(schema, tags)` at one of them. A bind that `create_engine()` did not build carries no tags, so its default schema is kept. The functions that read or change one schema take such a `SpecAtSchema`. The gate, `upgrade_or_stamp` and the command line act on every schema `at_each_schema` gives. Each schema is gated and upgraded on its own, and a revision reads the spec's tags hosted in the schema it runs in with `revision_extra("hosted_tags")`, so it touches only the tables that live there.
+`spec.at_each_schema(bind)` gives the spec at each of those schemas that hosts one of its `schema_tags`, and `spec.at_schema(schema, tags)` at one of them. A bind that `create_engine()` did not build carries no tags, so its default schema is kept. The functions that read or change one schema take such a `SpecAtSchema`. The gate, `upgrade_or_stamp` and the command line act on every schema `at_each_schema` gives. Each schema is gated and upgraded on its own, and a revision asks with `hosts(tag)` whether the schema it runs in hosts a tag of the spec, so it touches only the tables that live there.
 
 Binds are an `Engine`, a `Connection` or a `Session`.
 
@@ -57,7 +57,7 @@ def upgrade() -> None:
     )
 ```
 
-A revision runs once in each schema the spec is at. A package whose tags live in several schemas checks `revision_extra("hosted_tags")` and changes only the tables of the tags hosted there.
+A revision runs once in each schema the spec is at. A package whose tags live in several schemas guards each change with `hosts(tag)`, so it changes only the tables of the tags hosted there.
 
 `new_revision(SPEC, "Add the widget table")` writes the next file with the right ids, and `my-package migrate new "Add the widget table"` does the same when the command line is built with `include_new=True`. `validate_chain(SPEC)` belongs in the package's tests: it fails on branches, gaps in the ids and file names that do not match their revision.
 

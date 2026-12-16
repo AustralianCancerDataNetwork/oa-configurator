@@ -11,6 +11,7 @@ from sqlalchemy.exc import ProgrammingError
 from typer.testing import CliRunner
 
 from oa_configurator import (
+    SCHEMA_REGISTRY_SCHEMA,
     CDMDatabaseConfig,
     ConnectionConfig,
     ResolvedCDMDatabase,
@@ -39,17 +40,17 @@ _REVISION = '''"""Create one table named after the tags hosted in the schema."""
 from alembic import op
 import sqlalchemy as sa
 
-from oa_configurator.migrations import revision_extra, revision_schema
+from oa_configurator import Role
+from oa_configurator.migrations import hosts, revision_schema
 
 revision = "0001"
 down_revision = None
 
 
 def upgrade() -> None:
-    tags = sorted(revision_extra("hosted_tags"))
-    op.create_table(
-        f"tags_{'_'.join(tags)}", sa.Column("id", sa.Integer), schema=revision_schema(tags[0])
-    )
+    for tag in Role:
+        if hosts(tag):
+            op.create_table(f"tag_{tag}", sa.Column("id", sa.Integer), schema=revision_schema(tag))
 '''
 
 
@@ -121,6 +122,53 @@ class TestHostedSchemas:
         primary.dispose()
         vocab.dispose()
 
+    @pytest.mark.postgresql
+    def test_two_logins_on_one_database_each_host_their_own_roles(self, pg_db, cleanup_after_test):
+        server = pg_db.connection.engine
+        login = server.url
+        other = "oa_configurator_test_vocab_login"
+        with server.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            connection.exec_driver_sql(f"CREATE ROLE {other} LOGIN PASSWORD '{login.password}'")
+            connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {SCHEMA_REGISTRY_SCHEMA} TO {other}")
+            connection.exec_driver_sql(
+                f"GRANT SELECT ON ALL TABLES IN SCHEMA {SCHEMA_REGISTRY_SCHEMA} TO {other}"
+            )
+
+        def drop_login() -> None:
+            with server.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+                connection.exec_driver_sql(f"DROP OWNED BY {other}")
+                connection.exec_driver_sql(f"DROP ROLE {other}")
+
+        cleanup_after_test(drop_login)
+        connection_for = {
+            name: ConnectionConfig(
+                dialect=login.drivername,
+                host=login.host,
+                port=login.port,
+                user=user,
+                password=login.password,
+                database_name=login.database,
+            )
+            for name, user in (("primary", login.username), ("vocab", other))
+        }
+        stack = StackConfig.for_session(
+            connections=connection_for,
+            databases={
+                "test_cdm": CDMDatabaseConfig(
+                    connection="primary", vocab_connection="vocab", vocab_schema="public"
+                )
+            },
+        )
+        database = Resolver(stack).resolve_database("test_cdm")
+        assert isinstance(database, ResolvedCDMDatabase)
+        primary, vocab = database.create_engines(register_claims=False)
+
+        assert primary is not vocab
+        assert Role.VOCAB not in set().union(*hosted_schemas(primary).values())
+        assert set().union(*hosted_schemas(vocab).values()) == {Role.VOCAB}
+        primary.dispose()
+        vocab.dispose()
+
     def test_a_bind_without_hosting_information_hosts_the_default_schema(self):
         assert hosted_schemas(sa.create_engine("sqlite://")) == {None: frozenset()}  # noqa: TID251
 
@@ -138,8 +186,13 @@ class TestPerSchema:
         inspector = sa.inspect(engine)
         for schema in ("cdm", "vocab"):
             assert inspector.has_table(spec.version_table, schema=schema)
-        assert inspector.has_table("tags_primary_results", schema="cdm")
-        assert inspector.has_table("tags_vocab", schema="vocab")
+        assert set(inspector.get_table_names(schema="cdm")) - {spec.version_table} == {
+            "tag_primary",
+            "tag_results",
+        }
+        assert set(inspector.get_table_names(schema="vocab")) - {spec.version_table} == {
+            "tag_vocab"
+        }
 
     def test_a_new_schema_is_stamped_and_the_others_upgraded_on_their_own(self, engine, spec):
         upgrade(spec.at_schema("cdm", frozenset({"primary", "results"})), engine)

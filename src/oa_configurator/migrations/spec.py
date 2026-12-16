@@ -98,8 +98,8 @@ class SpecAtSchema:
         Physical schema holding the version table. ``None`` is the connection's
         default schema, and the only namespace on a dialect without schemas.
     tags : frozenset[str]
-        Schema tags hosted in *schema*. Revisions read them through
-        ``revision_extra("hosted_tags")`` to touch only the tables that live there.
+        Schema tags hosted in *schema*. Revisions ask about them with
+        ``hosts`` to touch only the tables that live there.
     """
 
     spec: MigrationSpec

@@ -19,6 +19,7 @@ from oa_configurator import (
     Role,
     SchemaClaim,
     StackConfig,
+    UnregisteredSchemaTagError,
     hosted_schemas,
 )
 from oa_configurator.migrations import (
@@ -37,11 +38,10 @@ pytestmark = pytest.mark.duckdb
 
 _REVISION = '''"""Create one table named after the tags hosted in the schema."""
 
-from alembic import op
 import sqlalchemy as sa
 
 from oa_configurator import Role
-from oa_configurator.migrations import hosts, revision_schema
+from oa_configurator.migrations import create_table_if_missing
 
 revision = "0001"
 down_revision = None
@@ -49,8 +49,7 @@ down_revision = None
 
 def upgrade() -> None:
     for tag in Role:
-        if hosts(tag):
-            op.create_table(f"tag_{tag}", sa.Column("id", sa.Integer), schema=revision_schema(tag))
+        create_table_if_missing(f"tag_{tag}", sa.Column("id", sa.Integer), schema_tag=tag)
 '''
 
 
@@ -169,8 +168,9 @@ class TestHostedSchemas:
         primary.dispose()
         vocab.dispose()
 
-    def test_a_bind_without_hosting_information_hosts_the_default_schema(self):
-        assert hosted_schemas(sa.create_engine("sqlite://")) == {None: frozenset()}  # noqa: TID251
+    def test_a_bind_not_built_by_create_engine_is_refused(self):
+        with pytest.raises(UnregisteredSchemaTagError, match="create_engine"):
+            hosted_schemas(sa.create_engine("sqlite://"))  # noqa: TID251
 
 
 class TestPerSchema:

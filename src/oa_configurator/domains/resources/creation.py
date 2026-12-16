@@ -230,7 +230,7 @@ def create_db(
             "table would otherwise be silently excluded from create_db()."
         )
 
-    from ...migrations import HEAD, current_revision, stamp
+    from ...migrations import HEAD, current_revision, holds_no_tables_of, stamp
 
     specs = tuple(migrations)
     try:
@@ -244,18 +244,12 @@ def create_db(
                         "aren't claimed on this connection. Add them to your own "
                         "create_engines(schema_claims=[...]) call."
                     )
-                inspector = sa.inspect(connection)
-                schemas_with_tables = {
-                    physical_schema_of(connection, schema_tag=table.schema)
-                    for table in tables
-                    if inspector.has_table(
-                        table.name, schema=physical_schema_of(connection, schema_tag=table.schema)
-                    )
-                }
                 for spec in specs:
                     for spec_at_schema in spec.at_each_schema(connection):
-                        if spec_at_schema.schema not in schemas_with_tables and (
-                            current_revision(spec_at_schema, connection) is None
+                        if current_revision(
+                            spec_at_schema, connection
+                        ) is None and holds_no_tables_of(
+                            connection, spec_at_schema, metadata=metadata
                         ):
                             stamp(spec_at_schema, connection, HEAD)
                 create_tables(connection, tables, resolved=resolved)

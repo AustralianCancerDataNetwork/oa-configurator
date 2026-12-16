@@ -1014,7 +1014,7 @@ def role_of(bindable: Bindable) -> Role | None:
 
 
 def hosted_schemas(bindable: Bindable) -> dict[str | None, frozenset[str]]:
-    """The physical schemas *bindable* hosts, each with the schema tags that live there.
+    """The physical schemas ``bindable`` hosts, each with the schema tags that live there.
 
     A colocated CDM database is one schema hosting every role tag, a split
     one has the vocab tag in its own schema on the vocab engine, and a caller
@@ -1028,14 +1028,20 @@ def hosted_schemas(bindable: Bindable) -> dict[str | None, frozenset[str]]:
     Returns
     -------
     dict[str or None, frozenset[str]]
-        Physical schema to the tags hosted there. A bind that
-        ``create_engine()`` did not build hosts the connection's default
-        schema, ``None``, with no tags.
+        Physical schema to the tags hosted there.
+
+    Raises
+    ------
+    UnregisteredSchemaTagError
+        If ``create_engine()`` did not build the bind, so it hosts no tags.
     """
     options = _as_bind(bindable).get_execution_options()
     hosted = options.get(EXECUTION_OPTION_HOSTED_TAGS)
     if hosted is None:
-        return {None: frozenset()}
+        raise UnregisteredSchemaTagError(
+            "This bind was not built by create_engine(), so it hosts no schema tags. "
+            "Build it with create_engine() or create_engines()."
+        )
     translate_map = options.get(SCHEMA_TRANSLATE_MAP_KEY) or {}
     schemas: dict[str | None, set[str]] = {}
     for tag in hosted:

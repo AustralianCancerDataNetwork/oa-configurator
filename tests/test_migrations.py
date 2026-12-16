@@ -20,7 +20,14 @@ from conftest import _FIELD_BY_DIALECT
 from sqlalchemy.exc import IntegrityError, OperationalError
 from typer.testing import CliRunner
 
-from oa_configurator import Role
+from oa_configurator import (
+    ConnectionConfig,
+    GenericDatabaseConfig,
+    Resolver,
+    Role,
+    StackConfig,
+    physical_schema_of,
+)
 from oa_configurator.config import OAConfiguratorConfig
 from oa_configurator.migrations import (
     BASE,
@@ -549,10 +556,19 @@ class TestEnsureRevision:
 
     def test_writers_in_several_threads_each_record_their_revision(self, toy, tmp_path):
         spec = toy(tmp_path)
-        engines = [
-            sa.create_engine(f"sqlite:///{tmp_path / f'store_{n}.db'}")  # noqa: TID251
-            for n in range(8)
-        ]
+        stack = StackConfig.for_session(
+            connections={
+                f"store_{n}": ConnectionConfig(
+                    dialect="sqlite", database_name=str(tmp_path / f"store_{n}.db")
+                )
+                for n in range(8)
+            },
+            databases={
+                f"store_{n}": GenericDatabaseConfig(connection=f"store_{n}") for n in range(8)
+            },
+        )
+        resolver = Resolver(stack)
+        engines = [resolver.resolve_database(name).create_engine() for name in stack.databases]
 
         with ThreadPoolExecutor(len(engines)) as pool:
             list(pool.map(lambda engine: self.ensure(spec, engine), engines))
@@ -622,28 +638,34 @@ class TestDdl:
         self.revision(
             spec,
             f"""
+            from oa_configurator import Role
             from oa_configurator.migrations import (
                 add_column_if_missing,
                 create_table_if_missing,
                 has_column,
                 has_table,
-                revision_schema,
             )
-            schema = revision_schema(None)
-            assert not has_table("{table}", schema=schema)
-            assert create_table_if_missing("{table}", sa.Column("id", sa.Integer), schema=schema)
-            assert not create_table_if_missing("{table}", sa.Column("id", sa.Integer), schema=schema)
-            assert add_column_if_missing("{table}", sa.Column("extra", sa.Integer), schema=schema)
-            assert not add_column_if_missing("{table}", sa.Column("extra", sa.Integer), schema=schema)
-            assert has_column("{table}", "extra", schema=schema)
-            assert not has_column("{table}", "absent", schema=schema)
+            tag = Role.PRIMARY
+            assert not has_table("{table}", schema_tag=tag)
+            assert create_table_if_missing("{table}", sa.Column("id", sa.Integer), schema_tag=tag)
+            assert not create_table_if_missing("{table}", sa.Column("id", sa.Integer), schema_tag=tag)
+            assert add_column_if_missing("{table}", sa.Column("extra", sa.Integer), schema_tag=tag)
+            assert not add_column_if_missing("{table}", sa.Column("extra", sa.Integer), schema_tag=tag)
+            assert has_column("{table}", "extra", schema_tag=tag)
+            assert not has_column("{table}", "absent", schema_tag=tag)
+            assert not create_table_if_missing("{table}_elsewhere", sa.Column("id", sa.Integer), schema_tag="unhosted")
             """,
         )
 
-        upgrade(spec.at_schema(None), migration_engine)
+        upgrade_or_stamp(spec, migration_engine)
 
-        columns = {column["name"] for column in sa.inspect(migration_engine).get_columns(table)}
-        assert columns == {"id", "extra"}
+        inspector = sa.inspect(migration_engine)
+        schema = physical_schema_of(migration_engine)
+        assert {column["name"] for column in inspector.get_columns(table, schema=schema)} == {
+            "id",
+            "extra",
+        }
+        assert not inspector.has_table(f"{table}_elsewhere", schema=schema)
 
 
 class TestScaffold:

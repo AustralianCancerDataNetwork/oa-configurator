@@ -29,7 +29,7 @@ def build_migration_app(
     is_new: runner.IsNew | None = None,
     include_new: bool = False,
 ) -> typer.Typer:
-    """Build the migration commands for *spec*.
+    """Build the migration commands for ``spec``.
 
     The app has ``history``, ``status``, ``upgrade`` and ``stamp``, plus
     ``downgrade`` when the spec supports it and ``new`` when requested. The

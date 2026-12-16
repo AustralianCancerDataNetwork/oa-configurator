@@ -70,20 +70,24 @@ class MigrationSpec:
             raise MigrationError(f"The {self.name} names no schema tags its tables live in.")
 
     def at_schema(self, schema: str | None, tags: frozenset[str] = frozenset()) -> SpecAtSchema:
-        """This spec at one physical *schema*, hosting the schema *tags*."""
+        """This spec at one physical ``schema``, hosting the schema ``tags``."""
         return SpecAtSchema(self, schema, tags)
 
     def at_each_schema(self, bind: Bindable) -> tuple[SpecAtSchema, ...]:
-        """This spec at every schema *bind* hosts that holds one of its tags.
+        """This spec at every schema ``bind`` hosts that holds one of its tags.
 
         Each schema carries the spec's tags hosted there, see
-        :func:`hosted_schemas`. A bind that ``create_engine()`` did not build
-        carries no tags, so its default schema is kept.
+        :func:`hosted_schemas`.
+
+        Raises
+        ------
+        UnregisteredSchemaTagError
+            If ``create_engine()`` did not build ``bind``.
         """
         return tuple(
             self.at_schema(schema, tags & self.schema_tags)
             for schema, tags in hosted_schemas(bind).items()
-            if not tags or tags & self.schema_tags
+            if tags & self.schema_tags
         )
 
 
@@ -98,7 +102,7 @@ class SpecAtSchema:
         Physical schema holding the version table. ``None`` is the connection's
         default schema, and the only namespace on a dialect without schemas.
     tags : frozenset[str]
-        Schema tags hosted in *schema*. Revisions ask about them with
+        Schema tags hosted in ``schema``. Revisions ask about them with
         ``hosts`` to touch only the tables that live there.
     """
 

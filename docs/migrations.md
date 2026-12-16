@@ -26,9 +26,9 @@ A package has one chain of revisions. The revision is a fact about a schema, so 
 
 ## Schemas an engine hosts
 
-`hosted_schemas(bind)` lists the physical schemas an engine built by `create_engine()` hosts, each with the schema tags that live there. A colocated CDM entry is one schema with the primary, results and vocab tags. A split entry has the vocab tag in its own schema on the vocab engine. An engine hosts only the tags of the connection it logs in as, so with two logins on one database each engine versions only its own schemas. A schema claim adds its tag to the schema it names. A bind that `create_engine()` did not build hosts the connection's default schema with no tags, and SQLite has the one schema `None`.
+`hosted_schemas(bind)` lists the physical schemas an engine built by `create_engine()` hosts, each with the schema tags that live there. A colocated CDM entry is one schema with the primary, results and vocab tags. A split entry has the vocab tag in its own schema on the vocab engine. An engine hosts only the tags of the connection it logs in as, so with two logins on one database each engine versions only its own schemas. A schema claim adds its tag to the schema it names. SQLite has the one schema `None`. A bind that `create_engine()` did not build is refused, since it hosts no tags.
 
-`spec.at_each_schema(bind)` gives the spec at each of those schemas that hosts one of its `schema_tags`, and `spec.at_schema(schema, tags)` at one of them. A bind that `create_engine()` did not build carries no tags, so its default schema is kept. The functions that read or change one schema take such a `SpecAtSchema`. The gate, `upgrade_or_stamp` and the command line act on every schema `at_each_schema` gives. Each schema is gated and upgraded on its own, and a revision asks with `hosts(tag)` whether the schema it runs in hosts a tag of the spec, so it touches only the tables that live there.
+`spec.at_each_schema(bind)` gives the spec at each of those schemas that hosts one of its `schema_tags`, and `spec.at_schema(schema, tags)` at one of them. The functions that read or change one schema take such a `SpecAtSchema`. The gate, `upgrade_or_stamp` and the command line act on every schema `at_each_schema` gives. Each schema is gated and upgraded on its own, and a revision asks with `hosts(tag)` whether the schema it runs in hosts a tag of the spec, so it touches only the tables that live there.
 
 Binds are an `Engine`, a `Connection` or a `Session`.
 
@@ -39,25 +39,24 @@ Revisions are files named `NNNN_slug.py` with sequential four digit ids. Order c
 ```python
 """Add the widget table."""
 
-from alembic import op
 import sqlalchemy as sa
 
 from oa_configurator import Role
-from oa_configurator.migrations import revision_schema
+from oa_configurator.migrations import create_table_if_missing
 
 revision = "0002"
 down_revision = "0001"
 
 
 def upgrade() -> None:
-    op.create_table(
+    create_table_if_missing(
         "widget",
         sa.Column("id", sa.Integer, primary_key=True),
-        schema=revision_schema(Role.PRIMARY),
+        schema_tag=Role.PRIMARY,
     )
 ```
 
-A revision runs once in each schema the spec is at. A package whose tags live in several schemas guards each change with `hosts(tag)`, so it changes only the tables of the tags hosted there.
+A revision runs once in each schema the spec is at. The helpers below change a table only in the schema that hosts its tag. A change made with Alembic's `op` directly asks `hosts(tag)` first and resolves the tag with `revision_schema(tag)`.
 
 `new_revision(SPEC, "Add the widget table")` writes the next file with the right ids, and `my-package migrate new "Add the widget table"` does the same when the command line is built with `include_new=True`. `validate_chain(SPEC)` belongs in the package's tests: it fails on branches, gaps in the ids and file names that do not match their revision.
 
@@ -83,13 +82,16 @@ A login that cannot write a schema it has to change gets a `MigrationError` nami
 
 ## Check a database when it is opened
 
-A package decides what "new" means for its own database. This one is new when its table does not exist yet.
+A package decides what "new" means for its own database. `holds_no_tables_of` finds a schema new when none of the tables of a metadata under the tags it hosts exist there. A package whose data decides it passes its own function.
 
 ```python
+from functools import partial
+
 import sqlalchemy as sa
 
-from oa_configurator import open_connection
-from oa_configurator.migrations import SchemaRevisionError, ensure_revision
+from oa_configurator.migrations import SchemaRevisionError, ensure_revision, holds_no_tables_of
+
+from my_package.models import Base
 
 
 # Each package defines its own error so existing `except RuntimeError` handlers keep working.
@@ -97,9 +99,7 @@ class WidgetStoreVersionError(SchemaRevisionError, RuntimeError):
     pass
 
 
-def is_new(bind, spec_at_schema) -> bool:
-    with open_connection(bind) as connection:
-        return not sa.inspect(connection).has_table("widget", schema=spec_at_schema.schema)
+is_new = partial(holds_no_tables_of, metadata=Base.metadata)
 
 
 def open_store(engine: sa.Engine, *, writable: bool) -> None:
@@ -129,17 +129,17 @@ A database created at a later layout still replays every revision from the start
 
 | Function | Purpose |
 |----------|---------|
-| `has_table(name, schema=...)` | Whether the table exists |
-| `has_column(table, column, schema=...)` | Whether the table has the column |
-| `create_table_if_missing(name, *columns, schema=...)` | Create the table unless it exists |
-| `add_column_if_missing(table, column, schema=...)` | Add the column unless it exists |
+| `has_table(name, schema_tag=...)` | Whether the table exists |
+| `has_column(table, column, schema_tag=...)` | Whether the table has the column |
+| `create_table_if_missing(name, *columns, schema_tag=...)` | Create the table unless it exists or the running schema does not host the tag |
+| `add_column_if_missing(table, column, schema_tag=...)` | Add the column unless it exists or the running schema does not host the tag |
 | `revision_schema(tag)` | Physical schema of a schema tag on the running connection |
 
-Schemas are physical names. Alembic builds `ALTER TABLE` from the name it is given and the connection's schema translate map does not rewrite it, so resolve a tag with `revision_schema` before passing it on.
+Each helper resolves the tag to the physical schema itself, because Alembic builds `ALTER TABLE` from the name it is given and the connection's schema translate map does not rewrite it.
 
 ## Create a database
 
-`create_db(resolved, metadata, schema_claims=..., migrations=...)` creates every schema-tagged table of `metadata` on the databases a resolved database spans, routing each tag to the database that hosts it. Each spec in `migrations` is stamped at its head in every hosted schema that held none of the metadata's tables beforehand and records no revision for it, because that schema was created at the current layout. A schema that already held tables is left unversioned, since its tables may predate the current layout. Upgrade or stamp it with the command line. The revisions are written before the tables, in one transaction per database, so a failed stamp or a failed table creation leaves no tables behind, also on SQLite. `schema_claims` are added to the engines it builds. `create_tables(connection, tables, resolved=...)` creates a given set of tables on one connection and leaves out foreign keys to a database that cannot hold them.
+`create_db(resolved, metadata, schema_claims=..., migrations=...)` creates every schema-tagged table of `metadata` on the databases a resolved database spans, routing each tag to the database that hosts it. Each spec in `migrations` is stamped at its head in every hosted schema that held none of the metadata's tables beforehand, as `holds_no_tables_of` decides, and records no revision for it, because that schema was created at the current layout. A schema that already held tables is left unversioned, since its tables may predate the current layout. Upgrade or stamp it with the command line. The revisions are written before the tables, in one transaction per database, so a failed stamp or a failed table creation leaves no tables behind, also on SQLite. `schema_claims` are added to the engines it builds. `create_tables(connection, tables, resolved=...)` creates a given set of tables on one connection and leaves out foreign keys to a database that cannot hold them.
 
 ## Command line
 

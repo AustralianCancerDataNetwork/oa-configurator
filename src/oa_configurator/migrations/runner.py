@@ -14,7 +14,7 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
-from sqlalchemy import Engine
+from sqlalchemy import Engine, MetaData, inspect
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 from ..domains.resources.schema_registry import is_insufficient_privilege
@@ -35,6 +35,7 @@ __all__ = [
     "ensure_revision",
     "head_revision",
     "history",
+    "holds_no_tables_of",
     "hosts",
     "new_revision",
     "pending",
@@ -84,7 +85,7 @@ def _scripts(spec: MigrationSpec) -> ScriptDirectory:
 
 
 def history(spec: MigrationSpec) -> tuple[Revision, ...]:
-    """All revisions of *spec*, oldest first.
+    """All revisions of ``spec``, oldest first.
 
     Raises
     ------
@@ -103,12 +104,12 @@ def history(spec: MigrationSpec) -> tuple[Revision, ...]:
 
 
 def head_revision(spec: MigrationSpec) -> str:
-    """Latest revision of *spec*.
+    """Latest revision of ``spec``.
 
     Raises
     ------
     MigrationError
-        If *spec* has no revisions or more than one branch.
+        If ``spec`` has no revisions or more than one branch.
     """
     chain = history(spec)
     if not chain:
@@ -138,7 +139,7 @@ def current_revision(spec_at_schema: SpecAtSchema, bind: Bindable) -> str | None
 
 
 def _position(spec: MigrationSpec, revision: str | None) -> int:
-    """Index of *revision* in the chain, with ``-1`` for the state before the first revision."""
+    """Index of ``revision`` in the chain, with ``-1`` for the state before the first revision."""
     ids = _ids(spec)
     if revision is None or revision == BASE:
         return -1
@@ -163,12 +164,12 @@ def _recorded_position(spec: MigrationSpec, current: str | None) -> int:
 def pending(
     spec_at_schema: SpecAtSchema, bind: Bindable, target: str = HEAD
 ) -> tuple[Revision, ...]:
-    """Revisions an upgrade of one schema to *target* would apply, oldest first.
+    """Revisions an upgrade of one schema to ``target`` would apply, oldest first.
 
     Raises
     ------
     MigrationError
-        If *target* is unknown.
+        If ``target`` is unknown.
     SchemaRevisionError
         If the recorded revision is unknown to this version.
     """
@@ -179,7 +180,7 @@ def pending(
 
 
 def _run(spec_at_schema: SpecAtSchema, bind: Bindable, extras: Mapping[str, Any], run: Any) -> None:
-    """Call *run* with a config bound to a connection that Alembic may commit on.
+    """Call ``run`` with a config bound to a connection that Alembic may commit on.
 
     An Engine gets its own connection with no transaction begun, so each revision
     commits separately. A Connection or Session is used as given, in the caller's transaction.
@@ -214,7 +215,7 @@ _ALEMBIC_LOCK = Lock()
 
 
 def _alembic(run: Any, config: Config) -> None:
-    """Call *run* with *config*, one call per process at a time.
+    """Call ``run`` with ``config``, one call per process at a time.
 
     Alembic keeps the running migration in the module-level ``context`` and
     ``op`` proxies, so two threads running commands at once use each
@@ -234,9 +235,9 @@ def upgrade(
     *,
     extras: Mapping[str, Any] | None = None,
 ) -> tuple[Revision, ...]:
-    """Apply the revisions between the revision recorded in one schema and *target*.
+    """Apply the revisions between the revision recorded in one schema and ``target``.
 
-    Each revision commits on its own when *bind* is an Engine, so a failure
+    Each revision commits on its own when ``bind`` is an Engine, so a failure
     leaves the earlier revisions applied and recorded. A Connection or Session takes
     part in the caller's transaction instead.
 
@@ -275,7 +276,7 @@ def downgrade(
     *,
     extras: Mapping[str, Any] | None = None,
 ) -> tuple[Revision, ...]:
-    """Reverse the revisions between the revision recorded in one schema and *target*.
+    """Reverse the revisions between the revision recorded in one schema and ``target``.
 
     Every revision in range is checked for a ``downgrade()`` before the
     database is touched.
@@ -298,7 +299,7 @@ def downgrade(
     Raises
     ------
     MigrationError
-        If *spec* does not support downgrades, *target* is unknown, or a
+        If ``spec`` does not support downgrades, ``target`` is unknown, or a
         revision in range defines no ``downgrade()``.
     """
     spec = spec_at_schema.spec
@@ -321,7 +322,7 @@ def downgrade(
 
 
 def stamp(spec_at_schema: SpecAtSchema, bind: Bindable, revision: str) -> None:
-    """Record *revision* in one schema without running any revision.
+    """Record ``revision`` in one schema without running any revision.
 
     Parameters
     ----------
@@ -334,14 +335,14 @@ def stamp(spec_at_schema: SpecAtSchema, bind: Bindable, revision: str) -> None:
     Raises
     ------
     MigrationError
-        If *revision* is unknown, or the login cannot write the schema.
+        If ``revision`` is unknown, or the login cannot write the schema.
     """
     _position(spec_at_schema.spec, revision)
     _run(spec_at_schema, bind, {}, lambda config: command.stamp(config, revision))
 
 
 def revision_extra(name: str) -> Any:
-    """Return the extra *name* that the running migration was given.
+    """Return the extra ``name`` that the running migration was given.
 
     Called from inside a revision's ``upgrade()`` or ``downgrade()``.
 
@@ -361,7 +362,7 @@ def revision_extra(name: str) -> Any:
 
 
 def hosts(schema_tag: str) -> bool:
-    """Return whether the schema the running migration is in hosts *schema_tag*.
+    """Return whether the schema the running migration is in hosts ``schema_tag``.
 
     Called from inside a revision's ``upgrade()`` or ``downgrade()``, so a
     revision changes only the tables of the tags that live in that schema.
@@ -409,6 +410,29 @@ IsNew = Callable[[Bindable, SpecAtSchema], bool]
 """Whether nothing has been created in a schema yet, given the bind and the schema."""
 
 
+def holds_no_tables_of(bind: Bindable, spec_at_schema: SpecAtSchema, *, metadata: MetaData) -> bool:
+    """Whether none of the tables of ``metadata`` under the tags of one schema exist there.
+
+    An :class:`IsNew` for a package whose tables are all declared up front,
+    given as ``functools.partial(holds_no_tables_of, metadata=...)``.
+
+    Parameters
+    ----------
+    bind : Engine, Connection or Session
+    spec_at_schema : SpecAtSchema
+        The spec at the schema to look at, with the tags it hosts.
+    metadata : sqlalchemy.MetaData
+        Tables whose ``schema`` is their schema tag.
+    """
+    with open_connection(bind) as connection:
+        inspector = inspect(connection)
+        return not any(
+            inspector.has_table(table.name, schema=spec_at_schema.schema)
+            for table in metadata.tables.values()
+            if table.schema in spec_at_schema.tags
+        )
+
+
 def revision_status(
     spec_at_schema: SpecAtSchema,
     bind: Bindable,
@@ -423,7 +447,7 @@ def revision_status(
     spec_at_schema : SpecAtSchema
     bind : Engine, Connection or Session
     is_new : Callable[[Engine, Connection or Session, SpecAtSchema], bool], optional
-        Called with *bind* and *spec_at_schema* only when the schema records no revision.
+        Called with ``bind`` and ``spec_at_schema`` only when the schema records no revision.
         Returns whether nothing has been created in it yet. Without it a
         schema that records no revision is never new.
     hint : str
@@ -486,7 +510,7 @@ def ensure_revision(
 ) -> dict[str | None, RevisionStatus]:
     """Refuse a database whose hosted schemas are not all at the head, and stamp new ones for a writer.
 
-    Every schema *bind* hosts is checked on its own, see
+    Every schema ``bind`` hosts is checked on its own, see
     :meth:`MigrationSpec.at_each_schema`, and all are checked before any is
     stamped. Two writers that open the same new schema at once may both try
     to stamp it. The one whose stamp fails finds the expected revision
@@ -513,7 +537,7 @@ def ensure_revision(
     Raises
     ------
     SchemaRevisionError
-        Or *error*, if a schema is unversioned but not new, behind or ahead.
+        Or ``error``, if a schema is unversioned but not new, behind or ahead.
         Names the first such schema.
     MigrationError
         If a writer cannot write the schema it has to stamp.
@@ -561,7 +585,7 @@ def upgrade_or_stamp(
     extras: Mapping[str, Any] | None = None,
     dry_run: bool = False,
 ) -> dict[str | None, UpgradeResult]:
-    """Bring every hosted schema to *target*, recording a new schema instead of replaying history.
+    """Bring every hosted schema to ``target``, recording a new schema instead of replaying history.
 
     Each schema is upgraded in its own transactions. Schemas on different
     databases cannot be made atomic, so a failure leaves the schemas not yet
@@ -576,7 +600,7 @@ def upgrade_or_stamp(
     target : str
         Revision to stop at, or ``"head"``.
     is_new : Callable[[Engine, Connection or Session, SpecAtSchema], bool], optional
-        As for :func:`revision_status`. A new schema is stamped at *target*.
+        As for :func:`revision_status`. A new schema is stamped at ``target``.
     extras : Mapping[str, Any], optional
         Made available to revisions through :func:`revision_extra`.
     dry_run : bool
@@ -590,7 +614,7 @@ def upgrade_or_stamp(
     Raises
     ------
     MigrationError
-        If *target* is unknown, or the login cannot write a schema.
+        If ``target`` is unknown, or the login cannot write a schema.
     SchemaRevisionError
         If a recorded revision is unknown to this version.
     """

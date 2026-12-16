@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from alembic import command
@@ -14,7 +15,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
 from sqlalchemy import Engine
-from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 from ..domains.resources.schema_registry import is_insufficient_privilege
 from ..domains.resources.sql import Bindable, _as_bind, open_connection
@@ -208,9 +209,19 @@ def _run(spec_at_schema: SpecAtSchema, bind: Bindable, extras: Mapping[str, Any]
         ) from exc
 
 
+_ALEMBIC_LOCK = Lock()
+
+
 def _alembic(run: Any, config: Config) -> None:
+    """Call *run* with *config*, one call per process at a time.
+
+    Alembic keeps the running migration in the module-level ``context`` and
+    ``op`` proxies, so two threads running commands at once use each
+    other's connection.
+    """
     try:
-        run(config)
+        with _ALEMBIC_LOCK:
+            run(config)
     except CommandError as exc:
         raise MigrationError(str(exc)) from exc
 
@@ -466,9 +477,10 @@ def ensure_revision(
     """Refuse a database whose hosted schemas are not all at the head, and stamp new ones for a writer.
 
     Every schema *bind* hosts is checked on its own, see
-    :meth:`MigrationSpec.at_each_schema`. Two writers that open the same new
-    schema at once may both try to stamp it. The one that loses finds the
-    expected revision recorded and carries on.
+    :meth:`MigrationSpec.at_each_schema`, and all are checked before any is
+    stamped. Two writers that open the same new schema at once may both try
+    to stamp it. The one whose stamp fails finds the expected revision
+    recorded and carries on.
 
     Parameters
     ----------
@@ -496,19 +508,21 @@ def ensure_revision(
     MigrationError
         If a writer cannot write the schema it has to stamp.
     """
-    statuses: dict[str | None, RevisionStatus] = {}
-    for spec_at_schema in spec.at_each_schema(bind):
-        status = revision_status(spec_at_schema, bind, is_new=is_new, hint=hint)
+    statuses = {
+        spec_at_schema: revision_status(spec_at_schema, bind, is_new=is_new, hint=hint)
+        for spec_at_schema in spec.at_each_schema(bind)
+    }
+    for status in statuses.values():
         if not status.ok:
             raise error(status.message, current=status.current, expected=status.expected)
-        statuses[spec_at_schema.schema] = status
+    for spec_at_schema, status in statuses.items():
         if status.state is RevisionState.NEW and writable:
             try:
                 stamp(spec_at_schema, bind, status.expected)
-            except (IntegrityError, ProgrammingError):
+            except DBAPIError:
                 if current_revision(spec_at_schema, bind) != status.expected:
                     raise
-    return statuses
+    return {spec_at_schema.schema: status for spec_at_schema, status in statuses.items()}
 
 
 @dataclass(frozen=True)

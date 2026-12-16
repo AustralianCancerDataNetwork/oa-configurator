@@ -155,7 +155,8 @@ def create_db(
         spec is stamped at its head, since it was created at the current layout.
         A schema that already held any of the tables is left as it is, because
         its tables may predate the current layout. It reports no recorded
-        revision until it is upgraded or stamped.
+        revision until it is upgraded or stamped. The stamp is written before
+        the tables in the same transaction.
 
     Raises
     ------
@@ -251,13 +252,13 @@ def create_db(
                         table.name, schema=physical_schema_of(connection, schema_tag=table.schema)
                     )
                 }
-                create_tables(connection, tables, resolved=resolved)
                 for spec in specs:
                     for spec_at_schema in spec.at_each_schema(connection):
                         if spec_at_schema.schema not in schemas_with_tables and (
                             current_revision(spec_at_schema, connection) is None
                         ):
                             stamp(spec_at_schema, connection, HEAD)
+                create_tables(connection, tables, resolved=resolved)
     finally:
         if owned_engines is not None:
             for engine in dict.fromkeys(owned_engines):

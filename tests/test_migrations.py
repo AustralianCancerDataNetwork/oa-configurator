@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import textwrap
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,9 +17,10 @@ import sqlalchemy as sa
 import sqlalchemy.orm as so
 import typer
 from conftest import _FIELD_BY_DIALECT
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from typer.testing import CliRunner
 
+from oa_configurator import Role
 from oa_configurator.config import OAConfiguratorConfig
 from oa_configurator.migrations import (
     BASE,
@@ -102,7 +104,11 @@ def toy():
                 downgrade_body=f'op.drop_table("{table}")',
             )
         spec = MigrationSpec(
-            "toy store", versions, f"{prefix}_alembic_version", downgrade=downgrade_enabled
+            "toy store",
+            versions,
+            f"{prefix}_alembic_version",
+            frozenset({Role.PRIMARY}),
+            downgrade=downgrade_enabled,
         )
         return replace(spec, **overrides)
 
@@ -506,13 +512,23 @@ class TestEnsureRevision:
 
         assert (caught.value.current, caught.value.expected) == (None, "0003")
 
-    def test_losing_the_stamp_race_carries_on(self, migration_engine, toy, tmp_path, monkeypatch):
+    @pytest.mark.parametrize(
+        "lost",
+        [
+            IntegrityError("INSERT", {}, Exception("duplicate key")),
+            OperationalError("CREATE TABLE", {}, Exception("table already exists")),
+        ],
+        ids=["duplicate-row", "existing-table"],
+    )
+    def test_losing_the_stamp_race_carries_on(
+        self, migration_engine, toy, tmp_path, monkeypatch, lost
+    ):
         spec = toy(tmp_path)
         real_stamp = stamp
 
         def stamped_by_another_writer(spec_at_schema, bind, revision):
             real_stamp(spec_at_schema, bind, revision)
-            raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+            raise lost
 
         monkeypatch.setattr("oa_configurator.migrations.runner.stamp", stamped_by_another_writer)
 
@@ -530,6 +546,20 @@ class TestEnsureRevision:
 
         with pytest.raises(IntegrityError):
             self.ensure(toy(tmp_path), migration_engine)
+
+    def test_writers_in_several_threads_each_record_their_revision(self, toy, tmp_path):
+        spec = toy(tmp_path)
+        engines = [
+            sa.create_engine(f"sqlite:///{tmp_path / f'store_{n}.db'}")  # noqa: TID251
+            for n in range(8)
+        ]
+
+        with ThreadPoolExecutor(len(engines)) as pool:
+            list(pool.map(lambda engine: self.ensure(spec, engine), engines))
+
+        assert {current_revision(spec.at_schema(None), engine) for engine in engines} == {"0003"}
+        for engine in engines:
+            engine.dispose()
 
 
 class TestUpgradeOrStamp:

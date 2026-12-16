@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 import sqlalchemy as sa
 import typer
@@ -13,6 +15,7 @@ from oa_configurator import (
     ConnectionConfig,
     ResolvedCDMDatabase,
     Resolver,
+    Role,
     SchemaClaim,
     StackConfig,
     hosted_schemas,
@@ -79,7 +82,7 @@ def spec(tmp_path) -> MigrationSpec:
     versions = tmp_path / "versions"
     versions.mkdir()
     (versions / "0001_tags.py").write_text(_REVISION)
-    return MigrationSpec("toy store", versions, "toy_alembic_version")
+    return MigrationSpec("toy store", versions, "toy_alembic_version", frozenset(Role))
 
 
 def _is_new(bind, spec_at_schema) -> bool:
@@ -99,6 +102,24 @@ class TestHostedSchemas:
 
         assert hosted_schemas(engine)["cdm"] == frozenset({"primary", "results", "extra"})
         engine.dispose()
+
+    def test_a_caller_claim_is_hosted_only_by_the_engine_it_routes_to(self, tmp_path):
+        stack = StackConfig.for_session(
+            connections={
+                name: ConnectionConfig(dialect="sqlite", database_name=str(tmp_path / f"{name}.db"))
+                for name in ("main", "vocab")
+            },
+            databases={"test_cdm": CDMDatabaseConfig(connection="main", vocab_connection="vocab")},
+        )
+        database = Resolver(stack).resolve_database("test_cdm")
+        assert isinstance(database, ResolvedCDMDatabase)
+        claim = SchemaClaim(schema_tag="extra", physical_schema=None)
+        primary, vocab = database.create_engines(schema_claims=[claim])
+
+        assert hosted_schemas(primary) == {None: frozenset({"primary", "results", "extra"})}
+        assert hosted_schemas(vocab) == {None: frozenset({"vocab"})}
+        primary.dispose()
+        vocab.dispose()
 
     def test_a_bind_without_hosting_information_hosts_the_default_schema(self):
         assert hosted_schemas(sa.create_engine("sqlite://")) == {None: frozenset()}  # noqa: TID251
@@ -149,6 +170,29 @@ class TestPerSchema:
 
         assert set(statuses) == {"cdm", "vocab"}
         assert current_revision(spec.at_schema("vocab"), engine) == "0001"
+
+    def test_the_gate_stamps_nothing_when_another_schema_is_refused(self, engine, spec):
+        with pytest.raises(SchemaRevisionError, match="in schema 'vocab'"):
+            ensure_revision(
+                spec,
+                engine,
+                is_new=lambda bind, spec_at_schema: spec_at_schema.schema == "cdm",
+                hint="",
+                writable=True,
+            )
+
+        assert current_revision(spec.at_schema("cdm"), engine) is None
+
+    def test_only_schemas_hosting_a_tag_of_the_spec_are_versioned(self, engine, spec):
+        primary_only = replace(spec, schema_tags=frozenset({Role.PRIMARY}))
+
+        statuses = ensure_revision(primary_only, engine, is_new=_is_new, hint="", writable=True)
+
+        assert set(statuses) == {"cdm"}
+        assert primary_only.at_each_schema(engine) == (
+            primary_only.at_schema("cdm", frozenset({"primary"})),
+        )
+        assert not sa.inspect(engine).has_table(spec.version_table, schema="vocab")
 
     def test_stamping_records_the_revision_in_the_schema_it_is_given(self, engine, spec):
         stamp(spec.at_schema("vocab"), engine, "0001")
@@ -210,8 +254,12 @@ class TestCli:
 class TestVersionTableName:
     def test_the_bare_alembic_name_is_refused(self, tmp_path):
         with pytest.raises(MigrationError, match="prefix followed by '_alembic_version'"):
-            MigrationSpec("toy store", tmp_path, "alembic_version")
+            MigrationSpec("toy store", tmp_path, "alembic_version", frozenset(Role))
+
+    def test_a_spec_without_schema_tags_is_refused(self, tmp_path):
+        with pytest.raises(MigrationError, match="names no schema tags"):
+            MigrationSpec("toy store", tmp_path, "toy_alembic_version", frozenset())
 
     def test_a_name_without_the_suffix_is_refused(self, tmp_path):
         with pytest.raises(MigrationError, match="prefix followed by"):
-            MigrationSpec("toy store", tmp_path, "toy_versions")
+            MigrationSpec("toy store", tmp_path, "toy_versions", frozenset(Role))

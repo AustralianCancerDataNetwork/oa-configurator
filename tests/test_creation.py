@@ -12,6 +12,7 @@ from oa_configurator import (
     ConnectionConfig,
     ResolvedCDMDatabase,
     Resolver,
+    Role,
     SchemaClaim,
     StackConfig,
     create_db,
@@ -213,7 +214,9 @@ def _spec(tmp_path, name: str = "toy") -> MigrationSpec:
     (versions / "0001_first.py").write_text(
         '"""First."""\nrevision = "0001"\ndown_revision = None\n\ndef upgrade() -> None:\n    pass\n'
     )
-    return MigrationSpec(name, versions, f"{name}_alembic_version")
+    return MigrationSpec(
+        name, versions, f"{name}_alembic_version", frozenset({Role.PRIMARY, Role.VOCAB})
+    )
 
 
 def _revisions(spec: MigrationSpec, bind) -> dict[str | None, str | None]:
@@ -356,6 +359,47 @@ def test_a_failing_stamp_leaves_no_tables(tmp_path, monkeypatch):
     inspector = sa.inspect(engine)
     assert not inspector.has_table("primary_table", schema="cdm")
     assert not inspector.has_table("vocab_table", schema="vocab")
+    engine.dispose()
+
+
+def test_a_failed_stamp_on_sqlite_leaves_no_tables_and_a_retry_records_the_revision(
+    tmp_path, monkeypatch
+):
+    resolved = _resolved(tmp_path, split=False)
+    spec = _spec(tmp_path)
+
+    def failing(spec_at_schema, bind, revision):
+        raise RuntimeError("cannot stamp")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("oa_configurator.migrations.stamp", failing)
+        with pytest.raises(RuntimeError, match="cannot stamp"):
+            create_db(resolved, _metadata(), migrations=[spec])
+
+    engine = _database(resolved)
+    assert not sa.inspect(engine).has_table("primary_table")
+    create_db(resolved, _metadata(), migrations=[spec])
+    assert _revisions(spec, engine) == {None: "0001"}
+    engine.dispose()
+
+
+def test_failed_table_creation_on_sqlite_rolls_back_the_stamp(tmp_path, monkeypatch):
+    resolved = _resolved(tmp_path, split=False)
+    spec = _spec(tmp_path)
+    real_create_tables = create_tables
+
+    def failing_after_one(connection, tables, **kwargs):
+        real_create_tables(connection, tables[:1], **kwargs)
+        raise RuntimeError("cannot create")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("oa_configurator.domains.resources.creation.create_tables", failing_after_one)
+        with pytest.raises(RuntimeError, match="cannot create"):
+            create_db(resolved, _metadata(), migrations=[spec])
+
+    engine = _database(resolved)
+    assert set(sa.inspect(engine).get_table_names()) <= {spec.version_table}
+    assert _revisions(spec, engine) == {None: None}
     engine.dispose()
 
 

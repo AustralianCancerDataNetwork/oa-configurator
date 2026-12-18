@@ -78,7 +78,7 @@ A revision that needs something only the caller has, such as a session on anothe
 
 `spec_at_schema` is `spec.at_schema(schema, tags)` or an item of `spec.at_each_schema(bind)`. Downgrade is off unless the spec turns it on. Even then a revision without a `downgrade()` stops the run before anything changes.
 
-A login that cannot write a schema it has to change gets a `MigrationError` naming the schema and the login, which says that a user with write access must run the upgrade. Reading the revision needs only `SELECT`.
+A login that cannot write a schema it has to change gets a `MigrationError` naming the schema and the login, which says that a user with write access must run the upgrade. Opening an engine reads the revision, which needs only `SELECT` on the version table. On Postgres every upgrade and stamp grants `SELECT` on it to `PUBLIC`, so a reader granted access before the table existed can still read it. The table holds only a revision id, and a login still needs `USAGE` on the schema to reach it. A login that cannot read it anyway gets a `MigrationError` naming the grant to run.
 
 ## Check a database when it is opened
 

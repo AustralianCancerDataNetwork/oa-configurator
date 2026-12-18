@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -14,11 +15,11 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
-from sqlalchemy import Engine, MetaData, inspect
+from sqlalchemy import Connection, Engine, MetaData, Table, inspect
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 from ..domains.resources.schema_registry import is_insufficient_privilege
-from ..domains.resources.sql import Bindable, _as_bind, open_connection
+from ..domains.resources.sql import Bindable, _as_bind, _profile_for, open_connection
 from .errors import MigrationError, SchemaRevisionError
 from .spec import MigrationSpec, SpecAtSchema
 
@@ -129,12 +130,23 @@ def current_revision(spec_at_schema: SpecAtSchema, bind: Bindable) -> str | None
     spec_at_schema : SpecAtSchema
         The spec at the schema to read, see :meth:`MigrationSpec.at_each_schema`.
     bind : Engine, Connection or Session
+
+    Raises
+    ------
+    MigrationError
+        If the login of ``bind`` may not read the version table.
     """
-    options = {
-        "version_table": spec_at_schema.spec.version_table,
-        "version_table_schema": spec_at_schema.schema,
-    }
-    with open_connection(bind) as connection:
+    spec = spec_at_schema.spec
+    options = {"version_table": spec.version_table, "version_table_schema": spec_at_schema.schema}
+    table = ".".join(filter(None, (spec_at_schema.schema, spec.version_table)))
+    remedy = (
+        f"Grant it SELECT on {table}, or have the owner run ALTER DEFAULT PRIVILEGES GRANT "
+        f"SELECT ON TABLES TO {_as_bind(bind).engine.url.username} before creating it."
+    )
+    with (
+        _privilege_errors(spec_at_schema, bind, "read the revision of", remedy),
+        open_connection(bind) as connection,
+    ):
         return MigrationContext.configure(connection, opts=options).get_current_revision()
 
 
@@ -191,23 +203,61 @@ def _run(spec_at_schema: SpecAtSchema, bind: Bindable, extras: Mapping[str, Any]
         version_table_schema=spec_at_schema.schema,
         extras={**extras, HOSTED_TAGS: spec_at_schema.tags},
     )
-    try:
+    remedy = "A user that can write there must run the upgrade."
+    with _privilege_errors(spec_at_schema, bind, "write", remedy):
         if isinstance(bind, Engine):
             with bind.connect() as connection:
                 config.attributes["connection"] = connection
                 _alembic(run, config)
+                _share_version_table(connection, spec_at_schema)
                 connection.commit()
         else:
             with open_connection(bind) as connection:
                 config.attributes["connection"] = connection
                 _alembic(run, config)
+                _share_version_table(connection, spec_at_schema)
+
+
+def _share_version_table(connection: Connection, spec_at_schema: SpecAtSchema) -> None:
+    """Grant every login ``SELECT`` on the version table, where the dialect has grants.
+
+    Each login that opens an engine reads the table, and a reader's grant
+    made before the table existed does not cover it. The table holds only a
+    revision id, and a login still needs ``USAGE`` on the schema to reach it.
+    """
+    if not _profile_for(connection.dialect.name).supports_grants:
+        return
+    table = Table(spec_at_schema.spec.version_table, MetaData(), schema=spec_at_schema.schema)
+    name = connection.dialect.identifier_preparer.format_table(table)
+    connection.exec_driver_sql(f"GRANT SELECT ON {name} TO PUBLIC")
+
+
+@contextmanager
+def _privilege_errors(
+    spec_at_schema: SpecAtSchema, bind: Bindable, action: str, remedy: str
+) -> Generator[None]:
+    """Turn a denied privilege inside the block into a ``MigrationError`` naming the login.
+
+    Parameters
+    ----------
+    spec_at_schema : SpecAtSchema
+        The spec at the schema the block touches.
+    bind : Engine, Connection or Session
+        The bind whose login runs the block.
+    action : str
+        What the login cannot do, such as ``"write"``.
+    remedy : str
+        What resolves it.
+    """
+    try:
+        yield
     except ProgrammingError as exc:
         if not is_insufficient_privilege(exc):
             raise
         raise MigrationError(
-            f"The login {_as_bind(bind).engine.url.username!r} cannot write the {spec_at_schema.spec.name} in {spec_at_schema} "
-            f"({str(exc.orig).splitlines()[0]}). A user that can write there must run the "
-            "upgrade."
+            f"The login {_as_bind(bind).engine.url.username!r} cannot {action} the "
+            f"{spec_at_schema.spec.name} in {spec_at_schema} ({str(exc.orig).splitlines()[0]}). "
+            f"{remedy}"
         ) from exc
 
 

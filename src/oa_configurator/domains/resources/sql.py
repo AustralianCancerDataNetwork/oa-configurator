@@ -141,6 +141,8 @@ class DialectProfile:
         Whether the dialect folds schema names to lowercase, quoted or not,
         so that differently cased spellings name one schema. Only ASCII
         letters are folded.
+    supports_grants : bool
+        Whether the dialect has per-table privileges set with ``GRANT``.
     """
 
     system_schemas: frozenset[str]
@@ -152,6 +154,7 @@ class DialectProfile:
     schema_names_are_catalog_qualified: bool = False
     supports_cross_schema_fks: bool = True
     folds_schema_names: bool = False
+    supports_grants: bool = False
 
 
 _ASCII_LOWERCASE: Final = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
@@ -171,6 +174,7 @@ _DIALECT_PROFILES: dict[str, DialectProfile] = {
             r"n?char": "char(1)",
             r"nchar\((\d+)\)": r"char(\1)",
         },
+        supports_grants=True,
     ),
     Dialect.SQLITE: DialectProfile(
         system_schemas=frozenset(),

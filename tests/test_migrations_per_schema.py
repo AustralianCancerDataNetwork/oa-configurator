@@ -14,6 +14,7 @@ from oa_configurator import (
     SCHEMA_REGISTRY_SCHEMA,
     CDMDatabaseConfig,
     ConnectionConfig,
+    GenericDatabaseConfig,
     ResolvedCDMDatabase,
     Resolver,
     Role,
@@ -125,25 +126,37 @@ class TestHostedSchemas:
             hosted_schemas(sa.create_engine("sqlite://"))  # noqa: TID251
 
 
+_SECOND_LOGIN = "oa_configurator_test_vocab_login"
+
+
+@pytest.fixture
+def second_login(pg_db, cleanup_after_test) -> str:
+    """A second login on pg_db's database that may read the schema registry."""
+    server = pg_db.connection.engine
+    with server.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        connection.exec_driver_sql(
+            f"CREATE ROLE {_SECOND_LOGIN} LOGIN PASSWORD '{server.url.password}'"
+        )
+        connection.exec_driver_sql(
+            f"GRANT USAGE ON SCHEMA {SCHEMA_REGISTRY_SCHEMA} TO {_SECOND_LOGIN}"
+        )
+        connection.exec_driver_sql(
+            f"GRANT SELECT ON ALL TABLES IN SCHEMA {SCHEMA_REGISTRY_SCHEMA} TO {_SECOND_LOGIN}"
+        )
+
+    def drop_login() -> None:
+        with server.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            connection.exec_driver_sql(f"DROP OWNED BY {_SECOND_LOGIN}")
+            connection.exec_driver_sql(f"DROP ROLE {_SECOND_LOGIN}")
+
+    cleanup_after_test(drop_login)
+    return _SECOND_LOGIN
+
+
 @pytest.mark.postgresql
 class TestTwoLogins:
-    def test_two_logins_on_one_database_each_host_their_own_roles(self, pg_db, cleanup_after_test):
-        server = pg_db.connection.engine
-        login = server.url
-        other = "oa_configurator_test_vocab_login"
-        with server.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
-            connection.exec_driver_sql(f"CREATE ROLE {other} LOGIN PASSWORD '{login.password}'")
-            connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {SCHEMA_REGISTRY_SCHEMA} TO {other}")
-            connection.exec_driver_sql(
-                f"GRANT SELECT ON ALL TABLES IN SCHEMA {SCHEMA_REGISTRY_SCHEMA} TO {other}"
-            )
-
-        def drop_login() -> None:
-            with server.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
-                connection.exec_driver_sql(f"DROP OWNED BY {other}")
-                connection.exec_driver_sql(f"DROP ROLE {other}")
-
-        cleanup_after_test(drop_login)
+    def test_two_logins_on_one_database_each_host_their_own_roles(self, pg_db, second_login):
+        login = pg_db.connection.engine.url
         connection_for = {
             name: ConnectionConfig(
                 dialect=login.drivername,
@@ -153,7 +166,7 @@ class TestTwoLogins:
                 password=login.password,
                 database_name=login.database,
             )
-            for name, user in (("primary", login.username), ("vocab", other))
+            for name, user in (("primary", login.username), ("vocab", second_login))
         }
         stack = StackConfig.for_session(
             connections=connection_for,
@@ -172,6 +185,57 @@ class TestTwoLogins:
         assert set().union(*hosted_schemas(vocab).values()) == {Role.VOCAB}
         primary.dispose()
         vocab.dispose()
+
+    @pytest.fixture
+    def reader_schema(self, pg_db, second_login, cleanup_after_test) -> str:
+        """A schema on pg_db's database that ``second_login`` may use, with no tables yet."""
+        owner = pg_db.committing_engine
+        schema = "oa_configurator_test_reader"
+        with owner.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            connection.exec_driver_sql(f"CREATE SCHEMA {schema}")
+            connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {schema} TO {second_login}")
+            connection.exec_driver_sql(
+                f"GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {second_login}"
+            )
+
+        def drop_schema() -> None:
+            with owner.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+                connection.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
+
+        cleanup_after_test(drop_schema)
+        return schema
+
+    @pytest.fixture
+    def reader(self, pg_connection_config, second_login):
+        stack = StackConfig.for_session(
+            connections={"reader": pg_connection_config.model_copy(update={"user": second_login})},
+            databases={"store": GenericDatabaseConfig(connection="reader")},
+        )
+        engine = Resolver(stack).resolve_database("store").create_engine(register_claims=False)
+        yield engine
+        engine.dispose()
+
+    def test_a_reader_granted_before_the_version_table_existed_can_read_it(
+        self, pg_db, reader_schema, reader, spec
+    ):
+        stamp(spec.at_schema(reader_schema), pg_db.committing_engine, "0001")
+
+        assert current_revision(spec.at_schema(reader_schema), reader) == "0001"
+
+    def test_a_reader_without_select_on_the_version_table_is_told_the_grant(
+        self, pg_db, reader_schema, reader, spec
+    ):
+        owner = pg_db.committing_engine
+        stamp(spec.at_schema(reader_schema), owner, "0001")
+        with owner.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            connection.exec_driver_sql(
+                f"REVOKE SELECT ON {reader_schema}.{spec.version_table} FROM PUBLIC"
+            )
+
+        with pytest.raises(
+            MigrationError, match=rf"Grant it SELECT on {reader_schema}\.{spec.version_table}"
+        ):
+            current_revision(spec.at_schema(reader_schema), reader)
 
 
 @pytest.mark.duckdb

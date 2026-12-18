@@ -5,6 +5,7 @@ from .domains.llm.schema import (
     ResolvedModel,
     ResolvedProvider,
 )
+from .domains.resources.creation import create_db, create_tables
 from .domains.resources.schema import (
     SCHEMA_TRANSLATE_MAP_KEY,
     Bindable,
@@ -35,7 +36,10 @@ from .domains.resources.schema_registry import (
     claimed_schema_tags,
     database_config_name_of,
     find_table_in_other_schemas,
+    hosted_schemas,
+    is_version_table,
     physical_schema_of,
+    role_of,
 )
 from .domains.resources.sql import (
     UNRECOGNIZED_TYPE,
@@ -154,6 +158,8 @@ __all__ = [
     "clone_entry",
     "configure_logging",
     "connection_key",
+    "create_db",
+    "create_tables",
     "database_config_name_of",
     "declared_schema_tags",
     "delete_entry",
@@ -162,8 +168,10 @@ __all__ = [
     "find_table_in_other_schemas",
     "get_logger",
     "guard_schema_provenance_for",
+    "hosted_schemas",
     "is_ephemeral_url",
     "is_sensitive",
+    "is_version_table",
     "load_stack_config",
     "load_stack_config_with_revision",
     "mismatched_kind_refs",
@@ -179,6 +187,7 @@ __all__ = [
     "remove_tool_section",
     "rename_entry",
     "requires_host",
+    "role_of",
     "safe_endpoint",
     "save_stack_config",
     "schema_if_supported",

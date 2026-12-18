@@ -42,6 +42,8 @@ SCHEMA_TRANSLATE_MAP_KEY = "schema_translate_map"
 # without threading through an entire resolved DB config.
 EXECUTION_OPTION_DATABASE_CONFIG_NAME = "oa_configurator_database_config_name"
 EXECUTION_OPTION_TEST_ONLY = "oa_configurator_test_only"
+EXECUTION_OPTION_ROLE = "oa_configurator_role"
+EXECUTION_OPTION_HOSTED_TAGS = "oa_configurator_hosted_tags"
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +141,8 @@ class DialectProfile:
         Whether the dialect folds schema names to lowercase, quoted or not,
         so that differently cased spellings name one schema. Only ASCII
         letters are folded.
+    supports_grants : bool
+        Whether the dialect has per-table privileges set with ``GRANT``.
     """
 
     system_schemas: frozenset[str]
@@ -150,6 +154,7 @@ class DialectProfile:
     schema_names_are_catalog_qualified: bool = False
     supports_cross_schema_fks: bool = True
     folds_schema_names: bool = False
+    supports_grants: bool = False
 
 
 _ASCII_LOWERCASE: Final = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
@@ -169,6 +174,7 @@ _DIALECT_PROFILES: dict[str, DialectProfile] = {
             r"n?char": "char(1)",
             r"nchar\((\d+)\)": r"char(\1)",
         },
+        supports_grants=True,
     ),
     Dialect.SQLITE: DialectProfile(
         system_schemas=frozenset(),

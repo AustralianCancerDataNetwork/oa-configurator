@@ -72,14 +72,14 @@ class OrphanTablePreview:
 def preview_orphan_schema_tables(
     connection: sa.Connection, schema: str
 ) -> list[OrphanTablePreview]:
-    """List tables physically present in *schema*, with an exact row count.
+    """List tables physically present in *schema*, sorted by name, with an exact row count.
 
     A real ``COUNT(*)`` rather than an approximation: this preview exists to
     inform a destructive drop, and a stale catalog estimate is worse than a
     table scan here. ``row_count`` is ``None`` only if counting itself fails
     (e.g. a view rather than a real table).
     """
-    table_names = sa.inspect(connection).get_table_names(schema=schema)
+    table_names = sorted(sa.inspect(connection).get_table_names(schema=schema))
     previews = []
     for name in table_names:
         try:

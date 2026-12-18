@@ -51,7 +51,7 @@ class MyPackageConfig(PackageConfigBase):
     data_path: str | None = Field(default=None, description="Path to local data files.")
 ```
 
-`get_config()` is inherited from `PackageConfigBase`: call `MyPackageConfig.get_config()` to load from the active stack config. It delegates to `Resolver.resolve_package_config()`, which reads the `[tools.my_package]` section and validates every `RefTo`-marked field against it. If the section is missing, fields fall back to their defaults.
+`get_config()` is inherited from `PackageConfigBase`: call `MyPackageConfig.get_config()` to load from the active stack config. It delegates to `Resolver.resolve_package_config()`, which reads the `[tools.my_package]` section and validates every `RefTo`-marked field against it. Defaults are only offered by `omop-config configure`, which writes every value to the section. A field set to `None` is listed under `_unset` in the section and reads as `None`. A field that is neither stored nor listed, such as one a package release added, raises `ConfigurationError`, so run `omop-config configure my_package` (or `--defaults` in CI) once before the package reads its config. Fields cannot declare aliases.
 
 #### What package users get from the CLI
 

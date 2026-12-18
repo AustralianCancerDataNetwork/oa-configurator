@@ -19,6 +19,7 @@ from typing import Annotated, Any, NoReturn
 from pydantic import BaseModel
 
 from .issues import ConfigIssue, ConfigIssuesError, ConfigurationError, IssueCode, issue_context
+from .package_base import PackageConfigBase, package_entry_points
 from .references import (
     Sectioned,
     _require_new_name,
@@ -53,12 +54,13 @@ def _save_stack_config_or_exit(
     config: StackConfig,
     *,
     save: Callable[..., object] | None = None,
-    expected_revision: str | None = None,
+    expected_revision: str | None,
 ) -> None:
     """Save for a CLI flow, rendering filesystem failures without a traceback.
 
-    With *expected_revision*, the save is refused if the file changed since
-    that revision was read.
+    A save with an *expected_revision* is refused if the file changed since
+    that revision was read. Pass None only when no earlier read is being
+    edited, as when creating a new file.
     """
     import typer
     from rich.console import Console
@@ -322,6 +324,29 @@ def _fail(title: str, detail: str) -> NoReturn:
 
     Console(stderr=True).print(f"[red bold]{title}[/red bold] {escape(detail)}")
     raise typer.Exit(1)
+
+
+def _refuse_unusable_entry_point(name: str, package_config: type[PackageConfigBase]) -> None:
+    """Exit with an error unless the entry point *name* is the one registration of its class.
+
+    The entry point must be registered once and carry the class's own
+    ``tool_name``. Registrations are compared from metadata, so no other
+    package is imported.
+    """
+    title = "Could not configure."
+    if package_config.tool_name != name:
+        _fail(
+            title,
+            f"Entry point {name!r} registers a class whose tool name is "
+            f"{package_config.tool_name!r}. The two must match.",
+        )
+    values = sorted({ep.value for ep in package_entry_points() if ep.name == name})
+    if len(values) > 1:
+        _fail(
+            title,
+            f"Tool name {name!r} is registered by more than one package "
+            f"({', '.join(values)}). Uninstall one of them.",
+        )
 
 
 def _load_existing_or_exit() -> tuple[StackConfig, str]:

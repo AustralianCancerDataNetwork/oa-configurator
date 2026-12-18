@@ -7,6 +7,7 @@ from typing import Annotated, ClassVar
 import pytest
 import typer
 from pydantic import Field
+from pydantic.fields import FieldInfo
 from typer.testing import CliRunner
 
 from oa_configurator import (
@@ -691,9 +692,8 @@ class TestModelsAdd:
             isolated_config,
             StackConfig.for_session(providers={"p": ProviderConfig(provider="ollama")}),
         )
-        answers = iter(["p", "local-chat", "768", "", ""])
+        answers = iter(["p", "local-chat", "768", "", "", "n", "", "", ""])  # declines embeddings
         monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: next(answers))
-        monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: False)  # declines embeddings
         result = runner.invoke(cli.app, ["models", "add", "m"])
         assert result.exit_code == 1
         assert "embedding_dim requires embeddings=true" in result.stderr
@@ -710,7 +710,13 @@ class TestResolveRef:
             providers={"p": ProviderConfig(provider="ollama")},
             models={"m": ModelConfig(provider="p", model="local-chat")},
         )
-        result = _resolve_ref("embedding_model_name", "desc", ModelConfig, config, default_name="m")
+        result = _resolve_ref(
+            "embedding_model_name",
+            FieldInfo(description="desc"),
+            ModelConfig,
+            config,
+            default_name="m",
+        )
         assert result == "m"
         assert set(config.models) == {"m"}
         assert set(config.providers) == {"p"}
@@ -718,7 +724,7 @@ class TestResolveRef:
     def test_new_never_reuses_existing_name(self, monkeypatch, capsys):
         """Choosing 'new' with the default name already taken offers no
         default, and a taken name is asked for again."""
-        typed = iter(["new", "", "m", "fresh"])
+        typed = iter(["new", "", "m", "fresh", "", "local-chat"])
         defaults = []
 
         def fake_prompt(text, default=None, **_):
@@ -735,7 +741,13 @@ class TestResolveRef:
             providers={"p": ProviderConfig(provider="ollama")},
             models={"m": ModelConfig(provider="p", model="local-chat")},
         )
-        result = _resolve_ref("embedding_model_name", "desc", ModelConfig, config, default_name="m")
+        result = _resolve_ref(
+            "embedding_model_name",
+            FieldInfo(description="desc"),
+            ModelConfig,
+            config,
+            default_name="m",
+        )
         assert result == "fresh"
         assert defaults == [None, None]
         assert "already exists" in capsys.readouterr().err
@@ -756,12 +768,12 @@ class TestResolveRef:
                 "",  # model: query_prefix
             ]
         )
-        monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: next(answers))
+        monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: next(answers, ""))
         monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: True)
         config = StackConfig.for_session()
         result = _resolve_ref(
             "embedding_model_name",
-            "desc",
+            FieldInfo(description="desc"),
             ModelConfig,
             config,
             default_name="new-model",
@@ -784,7 +796,7 @@ class TestResolveRef:
         with pytest.raises(ConfigIssuesError) as exc_info:
             _resolve_ref(
                 "test_cdm_db",
-                "desc",
+                FieldInfo(description="desc"),
                 CDMDatabaseConfig,
                 config,
                 default_name="prod_db",
@@ -813,7 +825,7 @@ class TestResolveRef:
         with pytest.raises(ConfigIssuesError) as exc_info:
             _resolve_ref(
                 "cdm_db",
-                "desc",
+                FieldInfo(description="desc"),
                 CDMDatabaseConfig,
                 config,
                 default_name="test_db",
@@ -848,9 +860,9 @@ def _prompt_sqlite_defaults(text, default="", **kwargs):
     for a freshly-created ConnectionConfig's two required-in-combination
     fields, echoes every other field's offered default.
     """
-    if text.startswith("SQLAlchemy dialect string"):
+    if text.startswith("dialect"):
         return "sqlite"
-    if text.startswith("Database name on the server"):
+    if text.startswith("database_name"):
         return ":memory:"
     return default
 
@@ -942,7 +954,11 @@ class TestRunConfigurePackage:
         DemoConfig.run_configure({}, interactive=True)
 
         config = load_stack_config(isolated_config)
-        assert config.tools["demo_tool"]["cdm_db"] == "cdm_db"
+        assert config.tools["demo_tool"] == {
+            "cdm_db": "cdm_db",
+            "backend": "default_backend",
+            "_unset": ["secondary_db", "test_cdm_db"],
+        }
         assert "cdm_db" in config.databases
         database = config.databases["cdm_db"]
         assert isinstance(database, CDMDatabaseConfig)
@@ -950,9 +966,6 @@ class TestRunConfigurePackage:
         assert database.cdm_schema is None
         # vocab_connection is optional, so it is never auto-created
         assert database.vocab_connection is None
-        # both optional databases were declined, so neither was written
-        assert "test_cdm_db" not in config.tools["demo_tool"]
-        assert "secondary_db" not in config.tools["demo_tool"]
 
     def test_interactive_declines_optional_non_test_database(self, isolated_config, monkeypatch):
         """A plain Optional RefTo field (is_test=False) gets the same
@@ -965,7 +978,7 @@ class TestRunConfigurePackage:
         DemoConfig.run_configure({}, interactive=True)
 
         config = load_stack_config(isolated_config)
-        assert "secondary_db" not in config.tools["demo_tool"]
+        assert "secondary_db" not in config.tools.get("demo_tool", {})
 
     def test_interactive_opts_into_optional_non_test_database(self, isolated_config, monkeypatch):
         """Accepting the skip prompt for a non-test Optional RefTo field
@@ -996,7 +1009,7 @@ class TestRunConfigurePackage:
 
         def prompt(text, default="", **kwargs):
             seen[text] = seen.get(text, 0) + 1
-            if text.startswith("Hostname") and seen[text] == 2:
+            if text.startswith("host ") and seen[text] == 2:
                 return "test-host"
             return _prompt_sqlite_defaults(text, default, **kwargs)
 
@@ -1032,18 +1045,18 @@ class TestRunConfigurePackage:
         )
         DemoConfig.run_configure({"cdm_db": "cdm_db", "backend": "first_value"}, interactive=False)
 
-        seen_defaults: dict[str, str] = {}
+        seen_labels: list[str] = []
 
         def prompt(text, default="", **kwargs):
-            seen_defaults[text] = default
-            return "second_value" if text == "backend" else default
+            seen_labels.append(text)
+            return "second_value" if text.startswith("backend") else default
 
         monkeypatch.setattr(cli.typer, "prompt", prompt)
         monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: False)
 
         DemoConfig.run_configure({}, interactive=True)
 
-        assert seen_defaults["backend"] == "first_value"
+        assert any(label.endswith("[Enter = first_value]") for label in seen_labels)
         config = load_stack_config(isolated_config)
         assert config.tools["demo_tool"]["backend"] == "second_value"
 
@@ -1074,9 +1087,44 @@ class TestRunConfigurePackage:
 
         DemoConfig.run_configure({}, interactive=True)
 
-        assert seen_defaults["  Point to an existing entry, or 'new' to create one"] == "cdm_db"
+        assert seen_defaults["  Point to an existing entry, 'new' to create one"] == "cdm_db"
         config = load_stack_config(isolated_config)
         assert config.tools["demo_tool"]["cdm_db"] == "cdm_db"
+
+    @pytest.mark.parametrize(("answer", "expected"), [("", "main"), ("None", None)])
+    def test_reference_field_enter_keeps_and_none_unsets(
+        self, isolated_config, monkeypatch, answer, expected
+    ):
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                connections={
+                    "db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                },
+                databases={
+                    "cdm_db": CDMDatabaseConfig(connection="db"),
+                    "main": CDMDatabaseConfig(connection="db"),
+                },
+                tools={"demo_tool": {"secondary_db": "main"}},
+            ),
+        )
+
+        references: list[str] = []
+
+        def prompt(text, default="", **kwargs):
+            if text.startswith("  Point"):
+                references.append(text)
+                if len(references) == 2:  # cdm_db is asked first, then secondary_db
+                    return answer or default
+            return default
+
+        monkeypatch.setattr(cli.typer, "prompt", prompt)
+        monkeypatch.setattr(cli.typer, "confirm", lambda *a, **k: False)
+
+        DemoConfig.run_configure({}, interactive=True)
+
+        config = load_stack_config(isolated_config)
+        assert config.tools.get("demo_tool", {}).get("secondary_db") == expected
 
     def test_non_interactive_one_shot_creates_database_and_connection(self, isolated_config):
         """--set-style nested flags create the whole reference chain (a new
@@ -1186,6 +1234,37 @@ class TestConfigureSetFlag:
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert "--cdm-db" in result.output
         assert "--set" in result.output
+
+    def test_defaults_flag_writes_every_default_without_prompting(
+        self, isolated_config, monkeypatch
+    ):
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                connections={
+                    "db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                },
+                databases={"cdm_db": CDMDatabaseConfig(connection="db")},
+                tools={"demo_tool": {"backend": "stored"}},
+            ),
+        )
+
+        class FakeEP:
+            name = "demo_tool"
+
+            def load(self):
+                return DemoConfig
+
+        monkeypatch.setattr(cli, "package_entry_points", lambda: [FakeEP()])
+        monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: pytest.fail("prompted"))
+        result = runner.invoke(cli.app, ["configure", "demo_tool", "--defaults"])
+        assert result.exit_code == 0, result.output
+        config = load_stack_config(isolated_config)
+        assert config.tools["demo_tool"] == {
+            "backend": "stored",
+            "cdm_db": "cdm_db",
+            "_unset": ["secondary_db", "test_cdm_db"],
+        }
 
     def test_set_flag_clashing_with_same_field_flag_fails(self, isolated_config, monkeypatch):
         """--cdm-db and --set cdm_db.* both target the cdm_db field: must be
@@ -1482,7 +1561,13 @@ class TestExitOnConfigIssues:
             databases={"test_db": CDMDatabaseConfig(connection="test_conn")},
         )
         with pytest.raises(typer.Exit) as exc_info, _exit_on_config_issues():
-            _resolve_ref("cdm_db", "d", CDMDatabaseConfig, config, default_name="test_db")
+            _resolve_ref(
+                "cdm_db",
+                FieldInfo(description="d"),
+                CDMDatabaseConfig,
+                config,
+                default_name="test_db",
+            )
         assert exc_info.value.exit_code == 1
         err = capsys.readouterr().err
         assert "DANGER" in err
@@ -1528,6 +1613,237 @@ class TestExitOnConfigIssues:
     def test_unrelated_exceptions_pass_through(self):
         with pytest.raises(ValueError, match="boom"), _exit_on_config_issues():
             raise ValueError("boom")
+
+
+class TestConfigureKeepsUnknownKeys:
+    def test_configure_keeps_unrecognised_keys_and_names_them(self, isolated_config, capsys):
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                connections={
+                    "db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                },
+                databases={"cdm_db": CDMDatabaseConfig(connection="db")},
+                tools={"demo_tool": {"legacy": "x", "api_secret": _CANARY}},
+            ),
+        )
+        DemoConfig.run_configure({"cdm_db": "cdm_db", "backend": "b"}, interactive=False)
+        output = capsys.readouterr().out
+        section = load_stack_config(isolated_config).tools["demo_tool"]
+        assert section["legacy"] == "x"
+        assert section["api_secret"] == _CANARY
+        assert "legacy" in output
+        assert _CANARY not in output
+
+
+class TestPrune:
+    @pytest.fixture
+    def seeded(self, isolated_config, monkeypatch):
+        monkeypatch.setattr(
+            cli, "discover_package_configs", lambda: ({"demo_tool": DemoConfig}, ())
+        )
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                tools={"demo_tool": {"backend": "b", "legacy": "x", "api_secret": _CANARY}}
+            ),
+        )
+        return isolated_config
+
+    def test_lists_without_changing_the_file(self, seeded):
+        before = seeded.read_bytes()
+        result = runner.invoke(cli.app, ["prune"])
+        assert result.exit_code == 0, result.output
+        assert "legacy" in result.output
+        assert "api_secret" in result.output
+        assert _CANARY not in result.output
+        assert seeded.read_bytes() == before
+
+    def test_apply_removes_the_keys(self, seeded):
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+        assert result.exit_code == 0, result.output
+        assert load_stack_config(seeded).tools["demo_tool"] == {"backend": "b"}
+
+    def test_apply_refuses_to_overwrite_a_concurrent_change(self, seeded, monkeypatch):
+        prune_report = cli.prune_unknown_keys
+
+        def prune_then_other_writer(*args, **kwargs):
+            report = prune_report(*args, **kwargs)
+            _seed(
+                seeded,
+                StackConfig.for_session(
+                    tools={"demo_tool": {"backend": "b", "legacy": "x", "newer": "y"}}
+                ),
+            )
+            return report
+
+        monkeypatch.setattr(cli, "prune_unknown_keys", prune_then_other_writer)
+
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+
+        assert result.exit_code == 1
+        assert "Could not save configuration" in result.output
+        assert "changed after it was read" in result.output
+        assert load_stack_config(seeded).tools["demo_tool"]["newer"] == "y"
+
+    def test_nothing_to_prune(self, isolated_config, monkeypatch):
+        monkeypatch.setattr(
+            cli, "discover_package_configs", lambda: ({"demo_tool": DemoConfig}, ())
+        )
+        _seed(isolated_config, StackConfig.for_session(tools={"demo_tool": {"backend": "b"}}))
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+        assert result.exit_code == 0
+        assert "Nothing to prune" in result.output
+
+
+class _FakeEP:
+    """An entry point whose class is only imported when it is loaded."""
+
+    def __init__(self, name, value, target=None, error=None):
+        self.name = name
+        self.value = value
+        self._target = target
+        self._error = error
+
+    def load(self):
+        if self._error is not None:
+            raise self._error
+        return self._target
+
+
+@pytest.fixture
+def entry_points(monkeypatch):
+    """Install the given entry points for ``configure`` and its refusals."""
+    from oa_configurator import cli_support
+
+    def install(*eps):
+        for module in (cli, cli_support):
+            monkeypatch.setattr(module, "package_entry_points", lambda: list(eps))
+
+    return install
+
+
+class TestConfigureEntryPoints:
+    """``configure <name>`` imports only the entry point called ``<name>``."""
+
+    def test_a_broken_plugin_does_not_stop_configuring_another_package(
+        self, isolated_config, entry_points
+    ):
+        _seed(
+            isolated_config,
+            StackConfig.for_session(
+                connections={
+                    "db": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
+                },
+                databases={"cdm_db": CDMDatabaseConfig(connection="db")},
+            ),
+        )
+        entry_points(
+            _FakeEP("broken_tool", "broken:Config", error=RuntimeError("boom")),
+            _FakeEP("demo_tool", "demo:DemoConfig", DemoConfig),
+        )
+
+        result = runner.invoke(
+            cli.app, ["configure", "demo_tool", "--cdm-db", "cdm_db", "--backend", "custom"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert load_stack_config(isolated_config).tools["demo_tool"]["backend"] == "custom"
+
+    def test_a_broken_package_that_is_being_configured_still_fails(
+        self, isolated_config, entry_points
+    ):
+        _seed(isolated_config, StackConfig.for_session())
+        entry_points(_FakeEP("broken_tool", "broken:Config", error=RuntimeError("boom")))
+
+        result = runner.invoke(cli.app, ["configure", "broken_tool"])
+
+        assert result.exit_code != 0
+        assert isinstance(result.exception, RuntimeError)
+
+    def test_an_entry_point_named_differently_from_its_tool_is_refused(
+        self, isolated_config, entry_points
+    ):
+        _seed(isolated_config, StackConfig.for_session())
+        entry_points(_FakeEP("other_name", "demo:DemoConfig", DemoConfig))
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(cli.app, ["configure", "other_name", "--backend", "custom"])
+
+        assert result.exit_code == 1
+        assert "other_name" in result.output
+        assert "demo_tool" in result.output
+        assert isolated_config.read_bytes() == before
+
+    def test_a_name_registered_twice_names_both_packages_and_changes_nothing(
+        self, isolated_config, entry_points
+    ):
+        _seed(isolated_config, StackConfig.for_session())
+        entry_points(
+            _FakeEP("demo_tool", "pkg_a.config:DemoConfig", DemoConfig),
+            _FakeEP("demo_tool", "pkg_b.config:DemoConfig", DemoConfig),
+        )
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(cli.app, ["configure", "demo_tool", "--backend", "custom"])
+
+        assert result.exit_code == 1
+        assert "pkg_a.config:DemoConfig" in result.output
+        assert "pkg_b.config:DemoConfig" in result.output
+        assert isolated_config.read_bytes() == before
+
+
+class TestDuplicateToolName:
+    """Two packages registering one tool name make that section ambiguous."""
+
+    def test_prune_leaves_the_ambiguous_section_untouched(self, isolated_config, monkeypatch):
+        from oa_configurator.references import DiscoveryProblem, DiscoveryProblemKind
+
+        problem = DiscoveryProblem(
+            DiscoveryProblemKind.DUPLICATE_NAME,
+            "demo_tool",
+            "pkg_a.config.DemoConfig, pkg_b.config.DemoConfig",
+        )
+        monkeypatch.setattr(cli, "discover_package_configs", lambda: ({}, (problem,)))
+        _seed(
+            isolated_config,
+            StackConfig.for_session(tools={"demo_tool": {"backend": "b", "legacy": "x"}}),
+        )
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+
+        assert result.exit_code == 0, result.output
+        assert "duplicate_name" in result.output
+        assert "Nothing to prune" in result.output
+        assert isolated_config.read_bytes() == before
+
+
+class TestPruneWithABrokenPlugin:
+    def test_prune_reports_the_plugin_and_leaves_its_section_untouched(
+        self, isolated_config, monkeypatch
+    ):
+        from oa_configurator import references
+
+        monkeypatch.setattr(
+            references,
+            "package_entry_points",
+            lambda: [_FakeEP("broken_tool", "broken:Config", error=RuntimeError("boom"))],
+        )
+        _seed(
+            isolated_config,
+            StackConfig.for_session(tools={"broken_tool": {"anything": 1}}),
+        )
+        before = isolated_config.read_bytes()
+
+        result = runner.invoke(cli.app, ["prune", "--apply"])
+
+        assert result.exit_code == 0, result.output
+        assert "broken_tool" in result.output
+        assert "broken_import" in result.output
+        assert "RuntimeError" in result.output
+        assert "boom" not in result.output
+        assert isolated_config.read_bytes() == before
 
 
 class TestStaleDraft:

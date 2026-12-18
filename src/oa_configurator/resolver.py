@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, NoReturn, TypeVar, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
+from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 from sqlalchemy.engine import URL, Engine
 
@@ -32,7 +34,7 @@ from .domains.resources.sql import (
 )
 from .domains.vector_stores.schema import ResolvedVectorStore, VectorStoreConfig
 from .issues import ConfigIssue, ConfigIssuesError, IssueCode, issue_context, issues_from_errors
-from .package_base import ConfigurationError, PackageConfigBase
+from .package_base import ConfigurationError, PackageConfigBase, _nested_model
 from .references import RefTo, _iter_refs, _ref_section, mismatched_kind_refs, unresolved_refs
 from .sensitive import is_sensitive, sanitized_errors
 from .stack_config import StackConfig
@@ -87,12 +89,18 @@ def _is_flag_settable(info: Any) -> bool:
     branch in :func:`_resolve_named_entry`).
 
     Also excludes a single-member ``Literal`` field, since its one
-    legal value is already fixed and can't be anything else.
+    legal value is already fixed and can't be anything else, and a field
+    holding a nested model, which is stored as its own table.
     """
     origin = get_origin(info.annotation)
-    if origin in (dict, list) or info.annotation is dict:
+    if origin in (dict, list) or info.annotation is dict or _nested_model(info) is not None:
         return False
     return not (origin is Literal and len(get_args(info.annotation)) == 1)
+
+
+def _accepts_none(info: FieldInfo) -> bool:
+    """Whether a field's type admits ``None``."""
+    return info.annotation is type(None) or type(None) in get_args(info.annotation)
 
 
 def _flag_name(name: str) -> str:
@@ -214,22 +222,102 @@ def _is_test_marked(name: str, target: type[BaseModel], config: StackConfig) -> 
     return value is not None and _is_test_marked(value, ref.target, config)
 
 
+class _Reply(Enum):
+    """A prompt answer that stands for an action and not for a value.
+
+    ``KEEP`` leaves the stored value, or the default when nothing is stored.
+    ``UNSET`` sets the field to ``None``. The member value is the text typed
+    to give the reply.
+    """
+
+    KEEP = ""
+    UNSET = "None"
+
+
+def _enter_hint(stored: object, info: FieldInfo) -> str:
+    """Return the prompt suffix naming what Enter leaves in effect.
+
+    A stored value of a field that admits ``None`` also names the text that
+    unsets it. A sensitive field never shows its value. ``stored`` is
+    ``_Reply.UNSET`` for a field set to ``None``.
+    """
+    if stored is _Reply.UNSET:
+        return f"  [Enter = {_Reply.UNSET.value}]"
+    if stored is not None:
+        value = "keep" if is_sensitive(info) else stored
+        unset = f", type {_Reply.UNSET.value} to unset" if _accepts_none(info) else ""
+        return f"  [Enter = {value}{unset}]"
+    if info.default is not PydanticUndefined and info.default is not None:
+        return "  [Enter = keep]" if is_sensitive(info) else f"  [Enter = {info.default}]"
+    return ""
+
+
+def _prompt_field(field_name: str, info: FieldInfo, stored: object) -> Any:
+    """Prompt for a scalar or bool field and return the value typed or a :class:`_Reply`.
+
+    Enter is asked again for a field with nothing stored and no default, and
+    ``None`` for a field that does not admit it. A sensitive field hides its
+    input.
+
+    Parameters
+    ----------
+    field_name : str
+        Name of the field.
+    info : FieldInfo
+        The field's pydantic info.
+    stored : object
+        The value stored for the field, ``_Reply.UNSET`` for a field set to
+        ``None``, or ``None`` when nothing is stored.
+
+    Returns
+    -------
+    Any
+        A bool for a bool field, the typed text otherwise, or a :class:`_Reply`.
+    """
+    import click
+    import typer
+
+    is_bool = info.annotation is bool
+    label = field_name + (f"  ({info.description})" if info.description else "")
+    label += (" (y/n)" if is_bool else "") + _enter_hint(stored, info)
+    while True:
+        raw = typer.prompt(label, default="", show_default=False, hide_input=is_sensitive(info))
+        try:
+            reply = _Reply(raw.strip())
+        except ValueError:
+            reply = None
+        if (reply is _Reply.UNSET and not _accepts_none(info)) or (
+            reply is _Reply.KEEP and stored is None and info.is_required()
+        ):
+            typer.echo("A value is required.")
+        elif reply is not None:
+            return reply
+        elif not is_bool:
+            return raw
+        else:
+            try:
+                return bool(click.BOOL.convert(raw.strip(), None, None))
+            except click.BadParameter:
+                typer.echo("Answer y or n.")
+
+
 def _resolve_ref(
     field_name: str,
-    description: str,
+    info: FieldInfo,
     target: type[BaseModel],
     config: StackConfig,
     *,
     default_name: str,
     is_test: bool = False,
     template: BaseModel | None = None,
-) -> str | None:
+) -> str | _Reply:
     """Resolve a RefTo(target)-marked field interactively: offer reuse of an
     existing entry in target's section, or create one on the spot, recursing
     into any RefTo fields *target* itself has.
 
     A new entry is prompted from scratch unless *template* is given, in which
-    case its values are offered as the defaults.
+    case its values are offered as the defaults. Typing ``None`` at the choice
+    of an existing entry returns ``_Reply.UNSET`` for a field that admits it.
 
     Notes
     -----
@@ -247,15 +335,22 @@ def _resolve_ref(
     candidates = sorted(n for n in section_dict if _is_test_marked(n, target, config) == is_test)
 
     console.print(f"\n[bold]{escape(field_name)}[/bold]")
-    if description:
-        console.print(f"[dim]{escape(description)}[/dim]")
+    if info.description:
+        console.print(f"[dim]{escape(info.description)}[/dim]")
 
     if candidates:
         console.print(f"  Configured {section}: {', '.join(candidates)}")
         suggested = default_name if default_name in candidates else candidates[0]
-        choice = typer.prompt(
-            "  Point to an existing entry, or 'new' to create one", default=suggested
-        )
+        unset = f", or {_Reply.UNSET.value} to unset" if _accepts_none(info) else ""
+        while True:
+            choice = typer.prompt(
+                f"  Point to an existing entry, 'new' to create one{unset}", default=suggested
+            )
+            if choice != _Reply.UNSET.value:
+                break
+            if _accepts_none(info):
+                return _Reply.UNSET
+            typer.echo("A value is required.")
         if choice != "new" and choice in candidates:
             return choice
         if choice == "new":
@@ -486,8 +581,9 @@ def _resolve_named_entry(
     """Resolve one entry of *target*: flag, then stored value, then an
     interactive prompt, recursing into any RefTo field via
     :func:`_resolve_ref` (or a nested ``--set field.subfield=value`` dict,
-    see :func:`_resolve_nested_flag_value`). Bool fields use a confirm
-    prompt, never free text.
+    see :func:`_resolve_nested_flag_value`). Scalar and bool fields are asked
+    through :func:`_prompt_field`: Enter keeps the stored value and ``None``
+    leaves the field to its default.
 
     *name_hint*/*is_test* only apply to the brand-new-entry path (no
     *flags*, no *existing*): the nested-ref default name, and the
@@ -501,7 +597,6 @@ def _resolve_named_entry(
     *missing_required*), and raises :class:`ConfigIssuesError` if *flags*
     names a field *target* doesn't have or the assembled entry is invalid.
     """
-    import typer
 
     non_interactive = flags is not None
     flags = flags or {}
@@ -559,22 +654,6 @@ def _resolve_named_entry(
             values[field_name] = True
             continue
 
-        if is_bool:
-            if non_interactive:
-                if stored is not None:
-                    values[field_name] = stored
-                elif has_default:
-                    values[field_name] = info.default
-                # else: no default and non-interactive -> omit, let pydantic apply it
-            else:
-                values[field_name] = typer.confirm(
-                    info.description or field_name,
-                    default=bool(stored)
-                    if stored is not None
-                    else (bool(info.default) if has_default else False),
-                )
-            continue
-
         if nested is not None:
             if not info.is_required():
                 if stored is not None:
@@ -599,7 +678,7 @@ def _resolve_named_entry(
                     template = named if isinstance(named, nested.target) else None
                 values[field_name] = _resolve_ref(
                     field_name,
-                    info.description or "",
+                    info,
                     nested.target,
                     config,
                     default_name=default_name,
@@ -619,17 +698,12 @@ def _resolve_named_entry(
             # let pydantic apply its own default.
             continue
 
-        default_value = (
-            str(stored) if stored is not None else (str(info.default) if has_default else "")
-        )
-        sensitive = is_sensitive(info)
-        raw_input = typer.prompt(
-            info.description or field_name,
-            default=default_value,
-            hide_input=sensitive,
-            show_default=not sensitive,
-        )
-        values[field_name] = raw_input if info.is_required() else (raw_input or None)
+        answer = _prompt_field(field_name, info, stored)
+        if answer is _Reply.KEEP:
+            if stored is not None:
+                values[field_name] = stored
+        elif answer is not _Reply.UNSET:
+            values[field_name] = answer
 
     if non_interactive:
         unknown = sorted(set(flags) - set(target.model_fields))
@@ -815,11 +889,11 @@ class Resolver:
     def resolve_package_config(self, cls: type[TConfig]) -> TConfig:
         """Resolve and validate a package's own typed ``[tools.<name>]`` section.
 
-        Validates every ``RefTo``-marked field (e.g. a package's own
-        ``cdm_db``/``embedding_model_name``) resolves to a configured entry.
-        Unlike :meth:`resolve_tool`, a missing tool section itself is not
-        an error here, since a package's own fields may all have usable
-        defaults even before ``omop-config configure`` has been run.
+        A field listed under :attr:`PackageConfigBase.unset_key` is ``None``.
+        Class defaults are not used.
+        Every ``RefTo``-marked field (e.g. a package's own
+        ``cdm_db``/``embedding_model_name``) must resolve to a configured
+        entry.
 
         Parameters
         ----------
@@ -830,12 +904,14 @@ class Resolver:
         -------
         PackageConfigBase
             An instance of *cls* validated from its ``[tools.<name>]``
-            section (or an empty dict, if not yet configured).
+            section.
 
         Raises
         ------
         ConfigurationError
-            If a ``RefTo``-marked field names an entry that doesn't exist,
+            If a field is neither stored nor listed as set to ``None``, as
+            for a field the package added after the section was configured, if a
+            ``RefTo``-marked field names an entry that doesn't exist,
             names an entry of the wrong concrete subtype (e.g. a
             ``RefTo(CDMDatabaseConfig)`` field pointing at a
             ``GenericDatabaseConfig`` entry), or names a database whose
@@ -843,8 +919,21 @@ class Resolver:
             ``is_test`` declaration (a production field pointed at a test
             connection, or vice versa).
         """
-        tool = self.config.tools.get(cls.tool_name)
-        instance = cls.model_validate(tool if tool is not None else {})
+        tool = dict(self.config.tools.get(cls.tool_name, {}))
+        unset = set(tool.pop(cls.unset_key, ()))
+        missing = [
+            name
+            for name, info in cls.model_fields.items()
+            if name not in tool and not (name in unset and _accepts_none(info))
+        ]
+        if missing:
+            raise ConfigurationError(
+                f"[tools.{cls.tool_name}] is missing {', '.join(missing)}.\n"
+                f"Run 'omop-config configure {cls.tool_name}' to set it up, or "
+                f"'omop-config configure {cls.tool_name} --defaults' to keep the stored "
+                "values and take the defaults for the rest."
+            )
+        instance = cls.model_validate({**dict.fromkeys(cls.model_fields), **tool})
 
         for field_name, value, section in unresolved_refs(instance, self.config):
             raise ConfigurationError(

@@ -466,10 +466,15 @@ def _entries_for(config: StackConfig, section: str, action: str) -> dict[str, An
     return getattr(config, section)
 
 
+def _require_valid_name(section: str, name: str) -> None:
+    """Raise unless *name* is a usable entry name for *section*."""
+    if not name.strip() or name != name.strip():
+        raise ConfigurationError(f"{name!r} is not a valid {section[:-1]} name")
+
+
 def _require_new_name(entries: Mapping[str, Any], section: str, new: str) -> None:
     """Raise unless *new* is a usable, unused entry name for *section*."""
-    if not new.strip() or new != new.strip():
-        raise ConfigurationError(f"{new!r} is not a valid {section[:-1]} name")
+    _require_valid_name(section, new)
     if new in entries:
         raise ConfigurationError(f"A {section[:-1]} named {new!r} already exists")
 
@@ -483,25 +488,16 @@ def _require_known_tool_schemas(report: ReferenceReport, action: str) -> None:
         )
 
 
-def _validated_copy(config: StackConfig, candidate: StackConfig) -> StackConfig:
-    """Revalidate *candidate* as a whole, keeping the loaded path of *config*.
-
-    A rejection is reported from the sanitized errors, so a rejected value such
-    as a password never appears in the message.
-    """
-    try:
-        planned = type(config).model_validate(candidate.model_dump(mode="python"))
-    except ValidationError as exc:
-        raise ConfigurationError(
-            "; ".join(
-                (f"{'.'.join(str(part) for part in error['loc'])}: " if error["loc"] else "")
-                + error["msg"].removeprefix("Value error, ")
-                for error in sanitized_errors(exc)
-            )
-        ) from None
-    if config.loaded_path is not None:
-        planned.bind_loaded_path(config.loaded_path)
-    return planned
+def _validate_referring_tools(
+    planned: StackConfig,
+    report: ReferenceReport,
+    package_configs: Mapping[str, type[PackageConfigBase]],
+) -> None:
+    """Validate `planned` against every package section that `report` found referring to the entry."""
+    for tool_name in sorted(
+        {r.source_name for r in report.references if r.source_section == "tools"}
+    ):
+        package_configs[tool_name].validate_candidate(planned)
 
 
 def rename_entry(
@@ -568,20 +564,91 @@ def rename_entry(
     candidate_entries.clear()
     candidate_entries.update(renamed)
 
-    repointed_tools: set[str] = set()
     for ref in report.references:
         if ref.source_section == "tools":
             candidate.tools.setdefault(ref.source_name, {})[ref.field] = new
-            repointed_tools.add(ref.source_name)
             continue
         source_name = (
             new if (ref.source_section, ref.source_name) == (section, old) else ref.source_name
         )
         setattr(getattr(candidate, ref.source_section)[source_name], ref.field, new)
 
-    planned = _validated_copy(config, candidate)
-    for tool_name in sorted(repointed_tools):
-        package_configs[tool_name].validate_candidate(planned)
+    planned = candidate.validated()
+    _validate_referring_tools(planned, report, package_configs)
+    return planned
+
+
+def _with_entry(config: StackConfig, section: str, name: str, entry: BaseModel) -> StackConfig:
+    """Return an unvalidated deep copy of `config` with ``section.name`` set to `entry`."""
+    candidate = config.model_copy(deep=True)
+    getattr(candidate, section)[name] = entry
+    return candidate
+
+
+def set_entry(
+    config: StackConfig,
+    section: str,
+    name: str,
+    entry: Sectioned,
+    *,
+    package_configs: Mapping[str, type[PackageConfigBase]],
+) -> StackConfig:
+    """Return a validated copy with ``section.name`` set to `entry`.
+
+    An existing entry of that name is replaced, otherwise the entry is added at
+    the end of the section. The original `config` is not altered in place or on
+    disk. The whole stack is validated, so an entry that points at a missing
+    entry, or that another entry still depends on as a different class, is
+    refused. When an existing entry is replaced by one of a different class,
+    every package section that refers to it is validated too. An ordinary edit
+    needs no package class.
+
+    Parameters
+    ----------
+    config : StackConfig
+        The stack to set the entry in.
+    section : str
+        Section the entry belongs to, e.g. ``"databases"``.
+    name : str
+        Name of the entry.
+    entry : Sectioned
+        The new entry. Its own section must be *section*.
+    package_configs : Mapping[str, type[PackageConfigBase]]
+        Known package classes keyed by ``tool_name``, used to find references
+        inside ``[tools.*]`` when an entry changes class.
+
+    Returns
+    -------
+    StackConfig
+        The complete candidate, with the input's ``loaded_path``.
+
+    Raises
+    ------
+    ConfigurationError
+        If *section* holds no named entries, *entry* belongs to another
+        section, *name* is not a usable name, the candidate fails validation,
+        or an entry that changes class is referred to from a ``[tools.*]``
+        section that has no known package class. Messages never include
+        rejected values.
+    PackageConfigInvalidError
+        If a package section that refers to an entry that changes class fails
+        its schema.
+    """
+    entries = _entries_for(config, section, "set an entry")
+    if entry.section != section:
+        raise ConfigurationError(
+            f"A {type(entry).__name__} belongs in {entry.section!r}, not {section!r}"
+        )
+    _require_valid_name(section, name)
+
+    existing = entries.get(name)
+    if existing is None or type(existing) is type(entry):
+        return _with_entry(config, section, name, entry).validated()
+
+    report = references_to(config, section, name, package_configs=package_configs)
+    _require_known_tool_schemas(report, "replace")
+    planned = _with_entry(config, section, name, entry).validated()
+    _validate_referring_tools(planned, report, package_configs)
     return planned
 
 
@@ -647,9 +714,7 @@ def clone_entry(
             + describe_errors(sanitized_errors(exc))
         ) from None
 
-    candidate = config.model_copy(deep=True)
-    getattr(candidate, section)[new] = entry
-    return _validated_copy(config, candidate)
+    return _with_entry(config, section, new, entry).validated()
 
 
 def delete_entry(
@@ -704,7 +769,7 @@ def delete_entry(
 
     candidate = config.model_copy(deep=True)
     del getattr(candidate, section)[name]
-    return _validated_copy(config, candidate)
+    return candidate.validated()
 
 
 def remove_tool_section(config: StackConfig, tool_name: str) -> StackConfig:
@@ -735,4 +800,4 @@ def remove_tool_section(config: StackConfig, tool_name: str) -> StackConfig:
         raise ConfigurationError(f"No tool section named {tool_name!r} to remove")
     candidate = config.model_copy(deep=True)
     del candidate.tools[tool_name]
-    return _validated_copy(config, candidate)
+    return candidate.validated()

@@ -382,7 +382,13 @@ class TestDatabasesAdd:
                     "c": ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
                 },
                 databases={"cdm_db": CDMDatabaseConfig(connection="c")},
-                tools={"demo_tool": {"cdm_db": "cdm_db", "backend": "x"}},
+                tools={
+                    "demo_tool": {
+                        "cdm_db": "cdm_db",
+                        "backend": "x",
+                        "_unset": ["secondary_db", "test_cdm_db"],
+                    }
+                },
             ),
         )
         before = isolated_config.read_bytes()

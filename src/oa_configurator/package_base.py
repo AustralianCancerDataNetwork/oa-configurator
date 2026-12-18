@@ -84,7 +84,8 @@ def _split_unknown(
     """Split *data* into the keys *model* declares and the dotted paths of the rest.
 
     Nested tables of model fields are split too. A model that accepts extra
-    keys declares every key.
+    keys declares every key, and :attr:`PackageConfigBase.unset_key` is
+    always declared.
     """
     if model.model_config.get("extra") == "allow":
         return dict(data), []
@@ -92,6 +93,9 @@ def _split_unknown(
     unknown: list[str] = []
     for key, value in data.items():
         info = model.model_fields.get(key)
+        if key == PackageConfigBase.unset_key:
+            known[key] = value
+            continue
         if info is None:
             unknown.append(key)
             continue
@@ -208,7 +212,9 @@ class PackageConfigBase(SecretSafeBaseModel):
     same name.
 
     A field is stored under its own name, so a subclass cannot declare
-    aliases. A field that is not stored reads as ``None``.
+    aliases. A field set to ``None`` is not stored and is listed under
+    ``unset_key`` instead, so a field that is neither stored nor listed is
+    one the package added after the section was configured.
 
     Attributes
     ----------
@@ -219,10 +225,14 @@ class PackageConfigBase(SecretSafeBaseModel):
         this package. The package's own ``tool_name``
         is always included; only list additional roots here, e.g.
         ``("my_extra_package_to_log",)``. Missing namespaces are harmless.
+    unset_key : str
+        Key of the list of fields set to ``None`` in the section. Field names
+        cannot start with an underscore, so it never names a field.
     """
 
     tool_name: ClassVar[str]
     extra_logging_namespaces: ClassVar[tuple[str, ...]] = ()
+    unset_key: ClassVar[str] = "_unset"
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
@@ -299,11 +309,12 @@ class PackageConfigBase(SecretSafeBaseModel):
     def commit_section(cls, config: StackConfig, changes: Mapping[str, Any]) -> Self:
         """Write *changes* to the stored section and validate.
 
-        A field that is neither stored nor in *changes* takes its default.
-        Every field is then stored in its validated form, except that a
-        ``None`` value removes the key. Keys that are not fields are left as
-        they are, also inside the table of a nested model field. *config* is
-        modified in place.
+        A field that is neither stored, set to ``None`` before, nor in
+        *changes* takes its default. Every field is then stored in its
+        validated form, except that a ``None`` value removes the key and lists
+        the field under :attr:`unset_key`. Keys that are not fields are left
+        as they are, also inside the table of a nested model field. *config*
+        is modified in place.
 
         Parameters
         ----------
@@ -322,14 +333,24 @@ class PackageConfigBase(SecretSafeBaseModel):
         ConfigurationError
             If the section fails validation.
         """
-        section = _merge(cls, config.tools.get(cls.tool_name, {}), changes)
+        stored = config.tools.get(cls.tool_name, {})
+        unset = set(stored.get(cls.unset_key, ()))
+        section = _merge(cls, stored, changes)
         for name, info in cls.model_fields.items():
-            if name not in section and name not in changes and not info.is_required():
-                section[name] = info.get_default(call_default_factory=True, validated_data={})
-        config.tools[cls.tool_name] = section
+            if name in section or name in changes or name in unset or info.is_required():
+                continue
+            section[name] = info.get_default(call_default_factory=True, validated_data={})
+        config.tools[cls.tool_name] = cls._list_unset(section)
         validated = cls.validate_candidate(config)
-        config.tools[cls.tool_name] = _merge(cls, section, validated.model_dump())
+        config.tools[cls.tool_name] = cls._list_unset(_merge(cls, section, validated.model_dump()))
         return validated
+
+    @classmethod
+    def _list_unset(cls, section: dict[str, Any]) -> dict[str, Any]:
+        """Return ``section`` with the fields it does not store listed under :attr:`unset_key`."""
+        section.pop(cls.unset_key, None)
+        unset = sorted(name for name in cls.model_fields if name not in section)
+        return {**section, cls.unset_key: unset} if unset else section
 
     @classmethod
     def validate_candidate(cls, config: StackConfig) -> Self:
@@ -426,6 +447,7 @@ class PackageConfigBase(SecretSafeBaseModel):
         _check_unrecognized_keys(cls.tool_name, set_dict, cls.model_fields.keys())
 
         section = config.tools.get(cls.tool_name, {})
+        unset = set(section.get(cls.unset_key, ()))
 
         extra: dict[str, Any] = {}
         missing_required: list[str] = []
@@ -488,7 +510,9 @@ class PackageConfigBase(SecretSafeBaseModel):
                 )
                 extra[field_name] = None if resolved is _Reply.UNSET else resolved
             else:
-                answer = _prompt_field(field_name, info, stored)
+                answer = _prompt_field(
+                    field_name, info, _Reply.UNSET if field_name in unset else stored
+                )
                 if answer is _Reply.UNSET:
                     extra[field_name] = None
                 elif answer is not _Reply.KEEP:

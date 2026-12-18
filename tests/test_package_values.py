@@ -33,7 +33,7 @@ def _stack(**section: object) -> StackConfig:
     return StackConfig.for_session(tools={"values_tool": dict(section)})
 
 
-_DEFAULTS = {"port": 8000, "host": "localhost", "verbose": False}
+_DEFAULTS = {"port": 8000, "host": "localhost", "verbose": False, "_unset": ["token"]}
 
 
 class TestEveryValueIsStored:
@@ -49,23 +49,42 @@ class TestEveryValueIsStored:
         planned = plan_configure(ValuesConfig, StackConfig.for_session(), {"port": "9001"})
         assert planned.tools["values_tool"]["port"] == 9001
 
-    def test_none_removes_the_key(self):
+    def test_none_removes_the_key_and_lists_the_field_as_unset(self):
         config = _stack(host="db", token=_SECRET)
         ValuesConfig.commit_section(config, {"host": None, "token": None})
-        assert config.tools["values_tool"] == {"port": 8000, "verbose": False}
+        assert config.tools["values_tool"] == {
+            "port": 8000,
+            "verbose": False,
+            "_unset": ["host", "token"],
+        }
+
+    def test_a_field_set_to_none_is_not_defaulted_again(self):
+        config = _stack(port=1, verbose=True, _unset=["host", "token"])
+        ValuesConfig.commit_section(config, {"port": 2})
+        assert config.tools["values_tool"] == {
+            "port": 2,
+            "verbose": True,
+            "_unset": ["host", "token"],
+        }
 
 
 class TestReading:
     """A package reads what is stored, never its class defaults."""
 
     def test_an_unconfigured_section_is_an_error(self):
-        with pytest.raises(ConfigurationError, match="missing port, verbose") as exc:
+        with pytest.raises(ConfigurationError, match="missing port, host, verbose, token") as exc:
             Resolver(StackConfig.for_session()).resolve_package_config(ValuesConfig)
         assert "omop-config configure values_tool" in str(exc.value)
 
-    def test_an_unstored_optional_field_is_none(self):
-        resolved = Resolver(_stack(port=1, verbose=True)).resolve_package_config(ValuesConfig)
+    def test_a_field_listed_as_unset_is_none(self):
+        config = _stack(port=1, verbose=True, _unset=["host", "token"])
+        resolved = Resolver(config).resolve_package_config(ValuesConfig)
         assert resolved.host is None
+
+    def test_a_field_added_after_configure_is_an_error(self):
+        config = _stack(port=1, verbose=True, _unset=["token"])
+        with pytest.raises(ConfigurationError, match=r"(?s)missing host.*--defaults"):
+            Resolver(config).resolve_package_config(ValuesConfig)
 
     def test_a_configured_section_reads_the_written_defaults(self):
         planned = plan_configure(ValuesConfig, StackConfig.for_session(), {})
@@ -211,7 +230,12 @@ class TestPrompts:
         config = _stack(host="db", verbose=True)
         assert self._resolve(config) == {}
         ValuesConfig.commit_section(config, {})
-        assert config.tools["values_tool"] == {"port": 8000, "host": "db", "verbose": True}
+        assert config.tools["values_tool"] == {
+            "port": 8000,
+            "host": "db",
+            "verbose": True,
+            "_unset": ["token"],
+        }
 
     def test_label_names_what_enter_leaves_in_effect(self, monkeypatch):
         seen = self._answer(monkeypatch, {})
@@ -265,7 +289,17 @@ class TestPrompts:
         config = _stack(host="db", port=9000)
         assert self._resolve(config) == {"host": None}
         ValuesConfig.commit_section(config, self._resolve(config))
-        assert config.tools["values_tool"] == {"port": 9000, "verbose": False}
+        assert config.tools["values_tool"] == {
+            "port": 9000,
+            "verbose": False,
+            "_unset": ["host", "token"],
+        }
+
+    def test_enter_keeps_a_field_set_to_none(self, monkeypatch):
+        seen = self._answer(monkeypatch, {})
+        config = _stack(port=9000, verbose=False, _unset=["host", "token"])
+        assert self._resolve(config) == {}
+        assert any(label.startswith("host") and "[Enter = None]" in label for label in seen)
 
 
 class TestAliasesAreRefused:

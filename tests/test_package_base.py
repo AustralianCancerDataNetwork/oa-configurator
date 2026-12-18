@@ -55,8 +55,9 @@ class TestPackageConfigBase:
         with pytest.raises(ConfigurationError, match=r"\[tools\.sample_tool\] is missing backend"):
             Resolver(cfg).resolve_package_config(SampleConfig)
 
-    def test_resolve_package_config_reads_an_unstored_optional_field_as_none(self):
-        cfg = StackConfig.for_session(tools={"sample_tool": {"backend": "custom"}})
+    def test_resolve_package_config_reads_a_field_listed_as_unset_as_none(self):
+        section = {"backend": "custom", PackageConfigBase.unset_key: ["file_path"]}
+        cfg = StackConfig.for_session(tools={"sample_tool": section})
         assert Resolver(cfg).resolve_package_config(SampleConfig).file_path is None
 
     def test_subclass_must_set_tool_name(self):

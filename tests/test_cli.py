@@ -954,7 +954,11 @@ class TestRunConfigurePackage:
         DemoConfig.run_configure({}, interactive=True)
 
         config = load_stack_config(isolated_config)
-        assert config.tools["demo_tool"] == {"cdm_db": "cdm_db", "backend": "default_backend"}
+        assert config.tools["demo_tool"] == {
+            "cdm_db": "cdm_db",
+            "backend": "default_backend",
+            "_unset": ["secondary_db", "test_cdm_db"],
+        }
         assert "cdm_db" in config.databases
         database = config.databases["cdm_db"]
         assert isinstance(database, CDMDatabaseConfig)
@@ -1256,7 +1260,11 @@ class TestConfigureSetFlag:
         result = runner.invoke(cli.app, ["configure", "demo_tool", "--defaults"])
         assert result.exit_code == 0, result.output
         config = load_stack_config(isolated_config)
-        assert config.tools["demo_tool"] == {"backend": "stored", "cdm_db": "cdm_db"}
+        assert config.tools["demo_tool"] == {
+            "backend": "stored",
+            "cdm_db": "cdm_db",
+            "_unset": ["secondary_db", "test_cdm_db"],
+        }
 
     def test_set_flag_clashing_with_same_field_flag_fails(self, isolated_config, monkeypatch):
         """--cdm-db and --set cdm_db.* both target the cdm_db field: must be

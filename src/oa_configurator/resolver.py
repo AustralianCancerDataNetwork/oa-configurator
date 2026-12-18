@@ -238,8 +238,11 @@ def _enter_hint(stored: object, info: FieldInfo) -> str:
     """Return the prompt suffix naming what Enter leaves in effect.
 
     A stored value of a field that admits ``None`` also names the text that
-    unsets it. A sensitive field never shows its value.
+    unsets it. A sensitive field never shows its value. ``stored`` is
+    ``_Reply.UNSET`` for a field set to ``None``.
     """
+    if stored is _Reply.UNSET:
+        return f"  [Enter = {_Reply.UNSET.value}]"
     if stored is not None:
         value = "keep" if is_sensitive(info) else stored
         unset = f", type {_Reply.UNSET.value} to unset" if _accepts_none(info) else ""
@@ -263,7 +266,8 @@ def _prompt_field(field_name: str, info: FieldInfo, stored: object) -> Any:
     info : FieldInfo
         The field's pydantic info.
     stored : object
-        The value stored for the field, or ``None``.
+        The value stored for the field, ``_Reply.UNSET`` for a field set to
+        ``None``, or ``None`` when nothing is stored.
 
     Returns
     -------
@@ -885,7 +889,8 @@ class Resolver:
     def resolve_package_config(self, cls: type[TConfig]) -> TConfig:
         """Resolve and validate a package's own typed ``[tools.<name>]`` section.
 
-        A field that is not stored is ``None``. Class defaults are not used.
+        A field listed under :attr:`PackageConfigBase.unset_key` is ``None``.
+        Class defaults are not used.
         Every ``RefTo``-marked field (e.g. a package's own
         ``cdm_db``/``embedding_model_name``) must resolve to a configured
         entry.
@@ -904,7 +909,8 @@ class Resolver:
         Raises
         ------
         ConfigurationError
-            If a field that does not admit ``None`` is not stored, if a
+            If a field is neither stored nor listed as set to ``None``, as
+            for a field the package added after the section was configured, if a
             ``RefTo``-marked field names an entry that doesn't exist,
             names an entry of the wrong concrete subtype (e.g. a
             ``RefTo(CDMDatabaseConfig)`` field pointing at a
@@ -913,16 +919,19 @@ class Resolver:
             ``is_test`` declaration (a production field pointed at a test
             connection, or vice versa).
         """
-        tool = self.config.tools.get(cls.tool_name, {})
+        tool = dict(self.config.tools.get(cls.tool_name, {}))
+        unset = set(tool.pop(cls.unset_key, ()))
         missing = [
             name
             for name, info in cls.model_fields.items()
-            if name not in tool and not _accepts_none(info)
+            if name not in tool and not (name in unset and _accepts_none(info))
         ]
         if missing:
             raise ConfigurationError(
                 f"[tools.{cls.tool_name}] is missing {', '.join(missing)}.\n"
-                f"Run 'omop-config configure {cls.tool_name}' to set it up."
+                f"Run 'omop-config configure {cls.tool_name}' to set it up, or "
+                f"'omop-config configure {cls.tool_name} --defaults' to keep the stored "
+                "values and take the defaults for the rest."
             )
         instance = cls.model_validate({**dict.fromkeys(cls.model_fields), **tool})
 

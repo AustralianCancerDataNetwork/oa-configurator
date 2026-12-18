@@ -54,6 +54,15 @@ class OtherTool(PackageConfigBase):
 REGISTRY: dict[str, type[PackageConfigBase]] = {"db_tool": DbTool, "other_tool": OtherTool}
 
 
+class OptionalDbTool(PackageConfigBase):
+    tool_name: ClassVar[str] = "optional_tool"
+    cdm_db: Annotated[str | None, RefTo(CDMDatabaseConfig)] = "cdm_db"
+
+
+OPTIONAL_REGISTRY: dict[str, type[PackageConfigBase]] = {"optional_tool": OptionalDbTool}
+_UNSET_CDM_DB = {"optional_tool": {PackageConfigBase.unset_key: ["cdm_db"]}}
+
+
 def _conn() -> ConnectionConfig:
     return ConnectionConfig(dialect=Dialect.SQLITE, database_name=":memory:")
 
@@ -246,6 +255,29 @@ class TestToolReferences:
         assert report.references == (
             Reference("tools", "db_tool", "cdm_db", "databases", "cdm_db"),
         )
+
+    def test_field_set_to_none_does_not_refer_to_its_default(self):
+        cfg = _stack(databases={"cdm_db": CDMDatabaseConfig(connection="c1")}, tools=_UNSET_CDM_DB)
+
+        report = references_to(cfg, "databases", "cdm_db", package_configs=OPTIONAL_REGISTRY)
+
+        assert report.references == ()
+
+    def test_field_set_to_none_is_left_by_a_rename(self):
+        cfg = _rename_stack(tools=_UNSET_CDM_DB)
+
+        planned = rename_entry(
+            cfg, "databases", "cdm_db", "main", package_configs=OPTIONAL_REGISTRY
+        )
+
+        assert planned.tools == _UNSET_CDM_DB
+
+    def test_field_set_to_none_does_not_block_delete(self):
+        cfg = _pg_stack(tools=_UNSET_CDM_DB)
+
+        planned = delete_entry(cfg, "databases", "cdm_db", package_configs=OPTIONAL_REGISTRY)
+
+        assert "cdm_db" not in planned.databases
 
     def test_package_without_a_section_refers_to_its_default(self):
         cfg = _stack(databases={"cdm_db": CDMDatabaseConfig(connection="c1")})

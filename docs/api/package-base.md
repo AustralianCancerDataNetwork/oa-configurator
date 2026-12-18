@@ -16,7 +16,7 @@ Planning never reads or writes the active configuration file. The returned candi
 
 ## Defaults and unknown keys
 
-A planned section holds every field that is not `None`: the proposed values, the stored ones, and the class default for any other field. Stored keys that are not fields are left as they are.
+A planned section holds every field that is not `None`: the proposed values, the stored ones, and the class default for any other field that was not set to `None` before. Fields set to `None` are listed under `_unset`. Stored keys that are not fields are left as they are.
 
 `PackageConfigBase.unknown_keys()` names those keys, with a dotted path for a key inside the table of a nested model field (e.g. `llm.old_key`). Only names are reported, never values.
 

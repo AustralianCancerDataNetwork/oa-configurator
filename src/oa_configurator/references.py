@@ -281,9 +281,17 @@ class ReferenceReport:
 def _tool_values(
     package_config: type[PackageConfigBase], stored: Mapping[str, Any]
 ) -> Callable[[str], Any]:
-    """Read a field from a ``[tools.*]`` section, falling back to the class default."""
+    """Read a field from a ``[tools.*]`` section.
+
+    A field listed under :attr:`PackageConfigBase.unset_key` is ``None``. A
+    field neither stored nor listed takes the class default, which
+    ``omop-config configure`` writes for it.
+    """
+    unset = set(stored.get(package_config.unset_key, ()))
 
     def value_of(field_name: str) -> Any:
+        if field_name in unset:
+            return None
         default = package_config.model_fields[field_name].default
         return stored.get(field_name, None if default is PydanticUndefined else default)
 
@@ -299,8 +307,8 @@ def collect_references(
 
     No file I/O and no entry-point discovery. Every known package is read, with
     a missing ``[tools.*]`` section treated as empty (same as the resolver). A
-    package field the section omits refers to its declared default, so that
-    default counts as a reference.
+    package field the section neither stores nor lists as set to ``None``
+    refers to its declared default, so that default counts as a reference.
 
     Parameters
     ----------

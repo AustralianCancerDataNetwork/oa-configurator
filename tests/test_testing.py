@@ -54,17 +54,6 @@ class DemoTestConfig(PackageConfigBase):
     test_cdm_db: Annotated[str | None, RefTo(CDMDatabaseConfig, is_test=True)] = None
 
 
-class DemoTestConfigWithDefault(PackageConfigBase):
-    """A test field with a real string default, distinct from its own
-    field name, to prove _resolve_and_check uses the field's declared
-    default rather than falling back to the field name itself."""
-
-    tool_name: ClassVar[str] = "demo_test_default_tool"
-    test_field: Annotated[str | None, RefTo(CDMDatabaseConfig, is_test=True)] = (
-        "configured_default_db"
-    )
-
-
 def _stack_config(*, test_only: bool, tools: dict | None = None) -> StackConfig:
     return StackConfig.for_session(
         connections={
@@ -73,7 +62,7 @@ def _stack_config(*, test_only: bool, tools: dict | None = None) -> StackConfig:
             )
         },
         databases={"test_cdm_db": CDMDatabaseConfig(connection="test_cdm")},
-        tools=tools or {},
+        tools=tools or {"demo_test_tool": {"test_cdm_db": "test_cdm_db"}},
     )
 
 
@@ -668,10 +657,7 @@ class TestResolveAndCheck:
             TestDatabaseStrategy._resolve_and_check(DemoTestConfig, "test_cdm_db")
 
     def test_honors_a_configured_override(self, monkeypatch):
-        """The whole point of this redesign: if a user configures
-        test_cdm_db under a name other than the field's own default, that
-        configured name must be what actually gets resolved, not silently
-        ignored in favour of the default."""
+        """A stored name other than the field's own is the one resolved."""
         cfg = StackConfig.for_session(
             connections={
                 "custom_test_conn": ConnectionConfig(
@@ -687,23 +673,12 @@ class TestResolveAndCheck:
 
         assert make_url(resolved.connection.url) == make_url("sqlite:///:memory:")
 
-    def test_falls_back_to_field_default_not_field_name(self, monkeypatch):
-        """Nothing stored for test_field: must resolve the field's own
-        declared default (configured_default_db), not the literal field
-        name "test_field"."""
-        cfg = StackConfig.for_session(
-            connections={
-                "test_conn": ConnectionConfig(
-                    dialect=Dialect.SQLITE, database_name=":memory:", test_only=True
-                )
-            },
-            databases={"configured_default_db": CDMDatabaseConfig(connection="test_conn")},
-        )
+    def test_unstored_field_is_not_configured_even_when_a_database_has_its_name(self, monkeypatch):
+        cfg = _stack_config(test_only=True, tools={"demo_test_tool": {}})
         monkeypatch.setattr("oa_configurator.loader.load_stack_config", lambda: cfg)
 
-        resolved = TestDatabaseStrategy._resolve_and_check(DemoTestConfigWithDefault, "test_field")
-
-        assert make_url(resolved.connection.url) == make_url("sqlite:///:memory:")
+        with pytest.raises(TestDatabaseNotConfigured):
+            TestDatabaseStrategy._resolve_and_check(DemoTestConfig, "test_cdm_db")
 
     def test_unknown_field_name_raises(self):
         with pytest.raises(ValueError, match="test_typo"):
@@ -728,9 +703,8 @@ class TestResolveAndCheck:
         with pytest.raises(ValueError, match="no_such_database"):
             TestDatabaseStrategy._resolve_and_check(DemoTestConfig, "test_cdm_db")
 
-    def test_unconfigured_field_falling_back_to_its_own_name_still_skips(self, monkeypatch):
-        """The field was never set at all (falls back to its own name/default,
-        not a user-provided value): still the ordinary "not configured" failure,
+    def test_unconfigured_field_still_fails(self, monkeypatch):
+        """Nothing stored for the field: the ordinary "not configured" failure,
         not the loud typo failure above."""
         cfg = StackConfig.for_session(connections={}, databases={})
         monkeypatch.setattr("oa_configurator.loader.load_stack_config", lambda: cfg)

@@ -14,6 +14,16 @@ Use `plan_configure()` when your application needs to preview a change before th
 
 Planning never reads or writes the active configuration file. The returned candidate keeps `loaded_path` as provenance, but your application still decides whether and when to call `save_stack_config()`. Failures are ordinary `ConfigurationError` or `PackageConfigInvalidError` exceptions: this API does not print CLI guidance or raise `typer.Exit`.
 
+## Defaults and unknown keys
+
+A planned section holds every field that is not `None`: the proposed values, the stored ones, and the class default for any other field that was not set to `None` before. Fields set to `None` are listed under `_unset`. Stored keys that are not fields are left as they are.
+
+`PackageConfigBase.unknown_keys()` names those keys, with a dotted path for a key inside the table of a nested model field (e.g. `llm.old_key`). Only names are reported, never values.
+
+## Remove unknown keys
+
+`prune_unknown_keys()` takes a stack and the installed package classes and returns a `PruneReport` with a validated copy of the stack without the keys that are not fields of those classes, and the removed names per tool. It does not alter the input and writes nothing. Sections without a class in the list are left alone. The CLI equivalent is `omop-config prune`, which only lists until `--apply` is passed.
+
 ::: oa_configurator.package_base.PackageConfigBase
 
 ::: oa_configurator.package_base.PackageConfigInvalidError
@@ -25,3 +35,7 @@ Planning never reads or writes the active configuration file. The returned candi
 ::: oa_configurator.package_base.StackConfigInvalidError
 
 ::: oa_configurator.package_base.plan_configure
+
+::: oa_configurator.package_base.prune_unknown_keys
+
+::: oa_configurator.package_base.PruneReport

@@ -143,8 +143,8 @@ class TestDatabaseStrategy(ABC):
         duplicated per subclass.
 
         Raises ``TestDatabaseNotConfigured`` (rather than failing directly) when
-        *field_name* has no resolvable value, so a caller with a
-        config-free fallback available gets a chance to use it first.
+        nothing is stored for ``field_name``, so a caller with a config-free
+        fallback available gets a chance to use it first.
 
         Parameters
         ----------
@@ -156,9 +156,8 @@ class TestDatabaseStrategy(ABC):
         Raises
         ------
         ValueError
-            If *field_name* is explicitly set in config to a name that isn't
-            a ``[databases.*]`` entry. A config-typo must fail loudly, not be
-            folded into the same "not configured" failure as a field nobody set.
+            If ``field_name`` is stored with a name that isn't a
+            ``[databases.*]`` entry.
         """
         if field_name not in config_cls.model_fields:
             raise ValueError(f"{config_cls.__name__} has no field {field_name!r}.")
@@ -171,22 +170,17 @@ class TestDatabaseStrategy(ABC):
             except FileNotFoundError:
                 raise TestDatabaseNotConfigured(field_name=field_name) from None
 
-        stored = resolver.config.tools.get(config_cls.tool_name, {})
-        default = config_cls.model_fields[field_name].default
-        configured_name = stored.get(field_name)
-        name = configured_name or (default if isinstance(default, str) else field_name)
+        name = resolver.config.tools.get(config_cls.tool_name, {}).get(field_name)
+        if name is None:
+            raise TestDatabaseNotConfigured(field_name=field_name)
 
         try:
             resolved = resolver.resolve_database(name)
         except KeyError:
-            if configured_name is not None:
-                raise ValueError(
-                    f"{config_cls.tool_name}.{field_name} is set to {configured_name!r}, but "
-                    "no such [databases.*] entry exists in the active config. Check for a typo."
-                ) from None
-            # name fell back to the field's own default/name, which nobody
-            # configured explicitly: genuinely "not configured" rather than a typo.
-            raise TestDatabaseNotConfigured(field_name=name) from None
+            raise ValueError(
+                f"{config_cls.tool_name}.{field_name} is set to {name!r}, but "
+                "no such [databases.*] entry exists in the active config. Check for a typo."
+            ) from None
         connection_name = resolved.connection.name
         if not resolver.config.connections[connection_name].test_only:
             pytest.fail(_not_test_only_message(name, connection_name))

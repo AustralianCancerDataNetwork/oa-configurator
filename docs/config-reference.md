@@ -230,6 +230,20 @@ embedding_model_name = "embedding-model"
 vector_store_name    = "vector_store"
 ```
 
+### What is stored
+
+A section holds every value of the package, defaults included. `omop-config configure` writes each field that is not `None` under its own name, so the installation keeps the values it was configured with when a package upgrade changes a default. A field set to `None` has no key and is listed under `_unset` instead, so a later save does not fill in its default again. A package reads only what is stored: a field under `_unset` is `None`, and a field that is neither stored nor listed is an error naming the field and asking you to run `omop-config configure <tool>`, or `--defaults` to keep the stored values and take the defaults for the rest. A package release that adds a field therefore needs a reconfigure.
+
+At a prompt, connection, database, model and package fields behave the same:
+
+- Enter keeps the stored value, keeps `None` for a field under `_unset`, or takes the default when nothing is stored.
+- Typing a value stores it.
+- Typing `None` unsets a field that accepts `None`: its key is removed and the field is listed under `_unset`. A sensitive field hides what is typed.
+
+`omop-config configure <tool> --defaults` does the same without prompting, which suits CI and container builds. A package field cannot declare an `alias` or `validation_alias`. A renamed field is a breaking change that needs a reconfigure.
+
+Keys that are not fields of the installed package are kept, because another environment or a newer package version may use them. `omop-config configure` names them after saving. `omop-config prune` lists them for every installed package, and `omop-config prune --apply` removes them. Pruning with an older package version removes keys that a newer version uses, so check the list first.
+
 ---
 
 ## `[logging]`

@@ -281,9 +281,17 @@ class ReferenceReport:
 def _tool_values(
     package_config: type[PackageConfigBase], stored: Mapping[str, Any]
 ) -> Callable[[str], Any]:
-    """Read a field from a ``[tools.*]`` section, falling back to the class default."""
+    """Read a field from a ``[tools.*]`` section.
+
+    A field listed under :attr:`PackageConfigBase.unset_key` is ``None``. A
+    field neither stored nor listed takes the class default, which
+    ``omop-config configure`` writes for it.
+    """
+    unset = set(stored.get(package_config.unset_key, ()))
 
     def value_of(field_name: str) -> Any:
+        if field_name in unset:
+            return None
         default = package_config.model_fields[field_name].default
         return stored.get(field_name, None if default is PydanticUndefined else default)
 
@@ -299,8 +307,8 @@ def collect_references(
 
     No file I/O and no entry-point discovery. Every known package is read, with
     a missing ``[tools.*]`` section treated as empty (same as the resolver). A
-    package field the section omits refers to its declared default, so that
-    default counts as a reference.
+    package field the section neither stores nor lists as set to ``None``
+    refers to its declared default, so that default counts as a reference.
 
     Parameters
     ----------
@@ -383,7 +391,8 @@ def discover_package_configs() -> tuple[
 
     A name registered by two different classes is ambiguous, so neither is
     returned. Every entry point that cannot be used is reported rather than
-    skipped.
+    skipped, whatever it raised while loading. Only the exception type is
+    reported.
 
     Returns
     -------
@@ -391,19 +400,13 @@ def discover_package_configs() -> tuple[
         Usable classes keyed by ``tool_name``.
     problems : tuple of DiscoveryProblem
         Entry points that could not be used.
-
-    Raises
-    ------
-    Exception
-        Anything other than ``ImportError`` or ``AttributeError`` raised
-        while loading a package propagates.
     """
     loaded: dict[str, list[type[PackageConfigBase]]] = {}
     problems: list[DiscoveryProblem] = []
     for ep in package_entry_points():
         try:
             candidate = ep.load()
-        except (ImportError, AttributeError) as exc:
+        except Exception as exc:  # noqa: BLE001 - a plugin that fails to load is reported
             problems.append(
                 DiscoveryProblem(DiscoveryProblemKind.BROKEN_IMPORT, ep.name, type(exc).__name__)
             )

@@ -35,12 +35,15 @@ In ``pyproject.toml``::
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from importlib.metadata import EntryPoints, entry_points
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Self
+from types import UnionType
+from typing import TYPE_CHECKING, Any, ClassVar, Self, Union, get_args, get_origin
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
+from pydantic.fields import FieldInfo
 from pydantic_core import ErrorDetails, PydanticUndefined
 
 from .issues import ConfigIssuesError, ConfigurationError, issue_context, issues_from_errors
@@ -57,6 +60,73 @@ ENTRY_POINT_GROUP = "omop.config"
 def package_entry_points() -> EntryPoints:
     """Return the entry points of every package registered under ``omop.config``."""
     return entry_points(group=ENTRY_POINT_GROUP)
+
+
+def _nested_model(info: FieldInfo) -> type[BaseModel] | None:
+    """Return the model a field holds as a table, or ``None``.
+
+    The field's type is a model or a union of a model and ``None``. A model
+    inside a list or dict does not count.
+    """
+    annotation = info.annotation
+    members = (
+        get_args(annotation) if get_origin(annotation) in (Union, UnionType) else (annotation,)
+    )
+    for member in members:
+        if isinstance(member, type) and issubclass(member, BaseModel):
+            return member
+    return None
+
+
+def _split_unknown(
+    model: type[BaseModel], data: Mapping[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """Split *data* into the keys *model* declares and the dotted paths of the rest.
+
+    Nested tables of model fields are split too. A model that accepts extra
+    keys declares every key, and :attr:`PackageConfigBase.unset_key` is
+    always declared.
+    """
+    if model.model_config.get("extra") == "allow":
+        return dict(data), []
+    known: dict[str, Any] = {}
+    unknown: list[str] = []
+    for key, value in data.items():
+        info = model.model_fields.get(key)
+        if key == PackageConfigBase.unset_key:
+            known[key] = value
+            continue
+        if info is None:
+            unknown.append(key)
+            continue
+        nested = _nested_model(info)
+        if nested is not None and isinstance(value, Mapping):
+            value, inner = _split_unknown(nested, value)
+            unknown.extend(f"{key}.{path}" for path in inner)
+        known[key] = value
+    return known, unknown
+
+
+def _merge(
+    model: type[BaseModel], stored: Mapping[str, Any], update: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return *stored* with *update* written over it.
+
+    A ``None`` in *update* removes the key. The nested table of a model field
+    is merged the same way, so keys it does not declare are kept.
+    """
+    merged = dict(stored)
+    for key, value in update.items():
+        if value is None:
+            merged.pop(key, None)
+            continue
+        info = model.model_fields.get(key)
+        nested = _nested_model(info) if info is not None else None
+        old = merged.get(key)
+        if nested is not None and isinstance(old, Mapping) and isinstance(value, Mapping):
+            value = _merge(nested, old, value)
+        merged[key] = value
+    return merged
 
 
 class _SanitizedValidationErrorMixin:
@@ -141,6 +211,11 @@ class PackageConfigBase(SecretSafeBaseModel):
     and two packages share an entry simply by their fields resolving to the
     same name.
 
+    A field is stored under its own name, so a subclass cannot declare
+    aliases. A field set to ``None`` is not stored and is listed under
+    ``unset_key`` instead, so a field that is neither stored nor listed is
+    one the package added after the section was configured.
+
     Attributes
     ----------
     tool_name : str
@@ -150,10 +225,35 @@ class PackageConfigBase(SecretSafeBaseModel):
         this package. The package's own ``tool_name``
         is always included; only list additional roots here, e.g.
         ``("my_extra_package_to_log",)``. Missing namespaces are harmless.
+    unset_key : str
+        Key of the list of fields set to ``None`` in the section. Field names
+        cannot start with an underscore, so it never names a field.
     """
 
     tool_name: ClassVar[str]
     extra_logging_namespaces: ClassVar[tuple[str, ...]] = ()
+    unset_key: ClassVar[str] = "_unset"
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        """Refuse a subclass whose fields declare an alias.
+
+        Raises
+        ------
+        TypeError
+            If a field has an ``alias`` or ``validation_alias``.
+        """
+        super().__pydantic_init_subclass__(**kwargs)
+        aliased = [
+            name
+            for name, info in cls.model_fields.items()
+            if info.alias is not None or info.validation_alias is not None
+        ]
+        if aliased:
+            raise TypeError(
+                f"{cls.__name__} declares aliases on {', '.join(aliased)}. "
+                "A package field is stored under its own name."
+            )
 
     @classmethod
     def get_config(cls) -> Self:
@@ -195,9 +295,62 @@ class PackageConfigBase(SecretSafeBaseModel):
 
         return Resolver.from_active_config().resolve_engine(database, **engine_kwargs)
 
-    def to_extra_dict(self) -> dict[str, Any]:
-        """Serialize back to the dict stored under ``[tools.<tool_name>]``."""
-        return self.model_dump(exclude_none=True)
+    @classmethod
+    def unknown_keys(cls, config: StackConfig) -> tuple[str, ...]:
+        """Return the stored ``[tools.<tool_name>]`` keys that are not fields.
+
+        A key inside the table of a nested model field is named by its dotted
+        path, e.g. ``llm.old_key``. A model that accepts extra keys has none.
+        """
+        _, unknown = _split_unknown(cls, config.tools.get(cls.tool_name, {}))
+        return tuple(sorted(unknown))
+
+    @classmethod
+    def commit_section(cls, config: StackConfig, changes: Mapping[str, Any]) -> Self:
+        """Write *changes* to the stored section and validate.
+
+        A field that is neither stored, set to ``None`` before, nor in
+        *changes* takes its default. Every field is then stored in its
+        validated form, except that a ``None`` value removes the key and lists
+        the field under :attr:`unset_key`. Keys that are not fields are left
+        as they are, also inside the table of a nested model field. *config*
+        is modified in place.
+
+        Parameters
+        ----------
+        config : StackConfig
+            The stack holding the section.
+        changes : Mapping[str, Any]
+            New values keyed by field name. ``None`` unsets the field.
+
+        Returns
+        -------
+        Self
+            The validated section.
+
+        Raises
+        ------
+        ConfigurationError
+            If the section fails validation.
+        """
+        stored = config.tools.get(cls.tool_name, {})
+        unset = set(stored.get(cls.unset_key, ()))
+        section = _merge(cls, stored, changes)
+        for name, info in cls.model_fields.items():
+            if name in section or name in changes or name in unset or info.is_required():
+                continue
+            section[name] = info.get_default(call_default_factory=True, validated_data={})
+        config.tools[cls.tool_name] = cls._list_unset(section)
+        validated = cls.validate_candidate(config)
+        config.tools[cls.tool_name] = cls._list_unset(_merge(cls, section, validated.model_dump()))
+        return validated
+
+    @classmethod
+    def _list_unset(cls, section: dict[str, Any]) -> dict[str, Any]:
+        """Return ``section`` with the fields it does not store listed under :attr:`unset_key`."""
+        section.pop(cls.unset_key, None)
+        unset = sorted(name for name in cls.model_fields if name not in section)
+        return {**section, cls.unset_key: unset} if unset else section
 
     @classmethod
     def validate_candidate(cls, config: StackConfig) -> Self:
@@ -226,11 +379,14 @@ class PackageConfigBase(SecretSafeBaseModel):
         set_dict: dict[str, Any],
         interactive: bool,
     ) -> dict[str, Any]:
-        """Resolve this package's own fields: flag (``--set`` or the field's
-        own auto-generated flag), then stored, then an interactive prompt
-        (seeded with the stored value as its default when one exists),
+        """Return the changes to this package's fields: flag (``--set`` or the
+        field's own auto-generated flag), then an interactive prompt,
         recursing into any ``RefTo``-marked field via the generic resolver
         machinery in :mod:`~oa_configurator.resolver`.
+
+        Only flagged values and answered fields are returned. At a prompt,
+        Enter keeps the stored value, or the default when nothing is stored,
+        and ``None`` returns ``None`` for a field that admits it.
 
         A ``RefTo``-marked field's ``set_dict`` value may also be a nested
         ``dict`` instead of a plain string, built from repeated
@@ -241,22 +397,18 @@ class PackageConfigBase(SecretSafeBaseModel):
         Parameters
         ----------
         config : StackConfig
-            The current StackConfig, used to read any already-stored extras.
+            The current StackConfig, used to read the stored values.
         set_dict : dict[str, Any]
             Flag values, keyed by field name. Checked first. A value is
             either the field's plain string value, or (for a ``RefTo``
             field only) a nested ``dict`` of the target's own field values.
         interactive : bool
-            Whether to prompt for fields not covered by set_dict or stored
-            config, and whether an already-stored value is offered as a
-            re-promptable default rather than reused silently.
-            Non-interactively, fields covered by neither are simply omitted
-            (they fall back to the field's own pydantic default when the
-            config class is loaded).
+            Whether to prompt for fields not covered by set_dict.
+
         Returns
         -------
         dict[str, Any]
-            Resolved extra field values, keyed by field name.
+            New values keyed by field name. ``None`` unsets the field.
 
         Raises
         ------
@@ -280,11 +432,12 @@ class PackageConfigBase(SecretSafeBaseModel):
         from rich.console import Console
 
         from .resolver import (
-            Resolver,
             _check_missing_required,
             _check_unrecognized_keys,
             _is_flag_settable,
             _nested_ref,
+            _prompt_field,
+            _Reply,
             _resolve_nested_flag_value,
             _resolve_ref,
         )
@@ -293,17 +446,14 @@ class PackageConfigBase(SecretSafeBaseModel):
 
         _check_unrecognized_keys(cls.tool_name, set_dict, cls.model_fields.keys())
 
-        try:
-            current = Resolver(config).resolve_package_config(cls)
-            current_dict = current.to_extra_dict()
-        except ValueError:
-            current_dict = dict(config.tools.get(cls.tool_name, {}))
+        section = config.tools.get(cls.tool_name, {})
+        unset = set(section.get(cls.unset_key, ()))
 
         extra: dict[str, Any] = {}
         missing_required: list[str] = []
         for field_name, info in cls.model_fields.items():
             nested = _nested_ref(info)
-            stored = current_dict.get(field_name)
+            stored = section.get(field_name)
             raw_set = set_dict.get(field_name)
 
             if isinstance(raw_set, dict) and nested is not None:
@@ -322,9 +472,8 @@ class PackageConfigBase(SecretSafeBaseModel):
                     extra[field_name] = resolved_name
             elif field_name in set_dict:
                 extra[field_name] = set_dict[field_name]
-            elif not interactive:
-                if stored is not None:
-                    extra[field_name] = stored
+            elif not interactive or not _is_flag_settable(info):
+                continue
             elif nested is not None:
                 is_test = nested.is_test
                 if stored is None and info.default is None:
@@ -353,46 +502,21 @@ class PackageConfigBase(SecretSafeBaseModel):
                 )
                 resolved = _resolve_ref(
                     field_name,
-                    info.description or "",
+                    info,
                     nested.target,
                     config,
                     default_name=default_name,
                     is_test=is_test,
                 )
-                if resolved:
-                    extra[field_name] = resolved
-            elif not _is_flag_settable(info):
-                # dict/list fields have no sensible free-text prompt;
-                # carry over an existing value, else leave to pydantic's
-                # own default/default_factory.
-                if stored is not None:
-                    extra[field_name] = stored
-            elif info.annotation is bool:
-                default_bool = (
-                    bool(stored)
-                    if stored is not None
-                    else (
-                        bool(info.default)
-                        if info.default not in (None, PydanticUndefined)
-                        else False
-                    )
-                )
-                extra[field_name] = typer.confirm(
-                    info.description or field_name, default=default_bool
-                )
+                extra[field_name] = None if resolved is _Reply.UNSET else resolved
             else:
-                desc = info.description or ""
-                label = f"{field_name}" + (f"  ({desc})" if desc else "")
-                default_value = (
-                    stored
-                    if stored is not None
-                    else (
-                        str(info.default) if info.default not in (None, PydanticUndefined) else ""
-                    )
+                answer = _prompt_field(
+                    field_name, info, _Reply.UNSET if field_name in unset else stored
                 )
-                raw = typer.prompt(label, default=default_value)
-                if raw and raw != "None":
-                    extra[field_name] = raw
+                if answer is _Reply.UNSET:
+                    extra[field_name] = None
+                elif answer is not _Reply.KEEP:
+                    extra[field_name] = answer
 
         _check_missing_required(
             missing_required, non_interactive=not interactive, package=cls.tool_name
@@ -421,9 +545,9 @@ class PackageConfigBase(SecretSafeBaseModel):
         with _exit_on_config_issues():
             extra = cls.resolve_fields(config, set_dict=set_dict, interactive=interactive)
 
-        config.tools[tool_name] = extra
+        unknown = cls.unknown_keys(config)
         try:
-            validated = cls.validate_candidate(config)
+            cls.commit_section(config, extra)
         except ConfigurationError as exc:
             import typer
             from rich.markup import escape
@@ -433,12 +557,15 @@ class PackageConfigBase(SecretSafeBaseModel):
             )
             raise typer.Exit(1) from exc
 
-        # Save pydantic-normalized values, not raw CLI strings.
-        config.tools[tool_name] = validated.to_extra_dict()
         _save_stack_config_or_exit(config, expected_revision=revision)
         console.print(
             f"\n[green]✓[/green] Saved \\[tools.{tool_name}] to [dim]{active_config_path()}[/dim]"
         )
+        if unknown:
+            console.print(
+                f"[yellow]Kept unrecognised keys:[/yellow] {', '.join(unknown)}. "
+                "Run 'omop-config prune' to review them."
+            )
 
 
 def plan_configure(
@@ -448,11 +575,14 @@ def plan_configure(
 ) -> StackConfig:
     """Return a complete validated package candidate without file I/O.
 
+    Values passed in *set_dict* are written, and every field that is not
+    stored takes its default and is written too. Stored keys that are not
+    fields are kept; :meth:`PackageConfigBase.unknown_keys` names them.
+
     The input stack is deep-copied before field resolution, including nested
-    ``RefTo`` creation or updates. The returned stack contains pydantic-
-    normalized package values and preserves the input's ``loaded_path`` as
-    provenance. The caller's stack remains unchanged on success and failure.
-    Nothing is printed.
+    ``RefTo`` creation or updates. The returned stack preserves the input's
+    ``loaded_path`` as provenance and the caller's stack remains unchanged on
+    success and failure. Nothing is printed.
 
     Raises
     ------
@@ -465,9 +595,7 @@ def plan_configure(
 
     candidate = config.model_copy(deep=True)
     values = package_config.resolve_fields(candidate, set_dict=dict(set_dict), interactive=False)
-    candidate.tools[package_config.tool_name] = values
-    validated = package_config.validate_candidate(candidate)
-    candidate.tools[package_config.tool_name] = validated.to_extra_dict()
+    package_config.commit_section(candidate, values)
 
     # Reconstruct the full root after nested resolution so all core section
     # references are checked too, without carrying any accidental shared state.
@@ -475,3 +603,50 @@ def plan_configure(
     if config.loaded_path is not None:
         planned.bind_loaded_path(config.loaded_path)
     return planned
+
+
+@dataclass(frozen=True)
+class PruneReport:
+    """The result of :func:`prune_unknown_keys`.
+
+    Attributes
+    ----------
+    config : StackConfig
+        A validated copy of the stack with the unknown keys removed. Left out
+        of the repr because tool sections may hold secrets.
+    removed : dict[str, tuple[str, ...]]
+        Removed key names per tool name, as :meth:`PackageConfigBase.unknown_keys`
+        names them. Values are never reported.
+    """
+
+    config: StackConfig = field(repr=False)
+    removed: dict[str, tuple[str, ...]]
+
+
+def prune_unknown_keys(
+    config: StackConfig, package_configs: Iterable[type[PackageConfigBase]]
+) -> PruneReport:
+    """Remove stored keys that the given package classes do not declare.
+
+    Only ``[tools.*]`` sections that have a class in *package_configs* are
+    touched, and only keys with no matching field, also inside the table of
+    a nested model field. The input is left
+    unchanged and nothing is written to disk. A key unknown to this version
+    may belong to a newer one that shares the file.
+    """
+    from .stack_config import StackConfig
+
+    pruned = config.model_copy(deep=True)
+    removed: dict[str, tuple[str, ...]] = {}
+    for package_config in package_configs:
+        known, unknown = _split_unknown(
+            package_config, pruned.tools.get(package_config.tool_name, {})
+        )
+        if not unknown:
+            continue
+        pruned.tools[package_config.tool_name] = known
+        removed[package_config.tool_name] = tuple(sorted(unknown))
+    result = StackConfig.model_validate(pruned.model_dump(mode="python"))
+    if config.loaded_path is not None:
+        result.bind_loaded_path(config.loaded_path)
+    return PruneReport(result, removed)

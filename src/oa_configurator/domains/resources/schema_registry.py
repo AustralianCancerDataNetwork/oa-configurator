@@ -30,6 +30,8 @@ from .sql import (
     DUCKDB_PARTIAL_INDEX_POLICY_APPLICATION_ENFORCED,
     DUCKDB_PARTIAL_INDEX_POLICY_KEY,
     EXECUTION_OPTION_DATABASE_CONFIG_NAME,
+    EXECUTION_OPTION_HOSTED_TAGS,
+    EXECUTION_OPTION_ROLE,
     SCHEMA_TRANSLATE_MAP_KEY,
     Bindable,
     Dialect,
@@ -200,6 +202,16 @@ class _SchemaRegistryBase(DeclarativeBase):
 
 
 SCHEMA_REGISTRY_TABLE_NAME = "schema_registry"
+VERSION_TABLE_SUFFIX = "_alembic_version"
+
+
+def is_version_table(table_name: str) -> bool:
+    """True if *table_name* is a package's migration version table.
+
+    Version tables carry their package's prefix before ``_alembic_version``,
+    which every :class:`~oa_configurator.migrations.MigrationSpec` requires.
+    """
+    return table_name.endswith(VERSION_TABLE_SUFFIX)
 
 
 class SchemaRegistry(_SchemaRegistryBase):
@@ -603,9 +615,11 @@ def _register_schema_claim(
         if supports_schemas(connection)
         else set()
     )
-    # The registry's own table is bookkeeping, not pre-existing data.
+    # The registry's own table and the migration version tables are bookkeeping,
+    # not pre-existing data.
     if physical_schema == _SCHEMA_PROVENANCE_SCHEMA:
         existing_tables.discard(SCHEMA_REGISTRY_TABLE_NAME)
+    existing_tables = {name for name in existing_tables if not is_version_table(name)}
     already_populated = bool(existing_tables)
 
     # Idempotent and cheap if the table already exists
@@ -984,6 +998,55 @@ def database_config_name_of(bindable: Bindable) -> str | None:
     bindable : Engine | Connection | Session
     """
     return _as_bind(bindable).get_execution_options().get(EXECUTION_OPTION_DATABASE_CONFIG_NAME)
+
+
+def role_of(bindable: Bindable) -> Role | None:
+    """The role whose connection built *bindable*, or None if it wasn't built by ``create_engine()``.
+
+    A colocated CDM database has one engine, built for ``Role.PRIMARY``. A
+    vocabulary connection that needs its own engine is built for ``Role.VOCAB``.
+
+    Parameters
+    ----------
+    bindable : Engine | Connection | Session
+    """
+    return _as_bind(bindable).get_execution_options().get(EXECUTION_OPTION_ROLE)
+
+
+def hosted_schemas(bindable: Bindable) -> dict[str | None, frozenset[str]]:
+    """The physical schemas ``bindable`` hosts, each with the schema tags that live there.
+
+    A colocated CDM database is one schema hosting every role tag, a split
+    one has the vocab tag in its own schema on the vocab engine, and a caller
+    claim adds its tag to the schema it names. A dialect without schemas has
+    one entry under ``None``.
+
+    Parameters
+    ----------
+    bindable : Engine | Connection | Session
+
+    Returns
+    -------
+    dict[str or None, frozenset[str]]
+        Physical schema to the tags hosted there.
+
+    Raises
+    ------
+    UnregisteredSchemaTagError
+        If ``create_engine()`` did not build the bind, so it hosts no tags.
+    """
+    options = _as_bind(bindable).get_execution_options()
+    hosted = options.get(EXECUTION_OPTION_HOSTED_TAGS)
+    if hosted is None:
+        raise UnregisteredSchemaTagError(
+            "This bind was not built by create_engine(), so it hosts no schema tags. "
+            "Build it with create_engine() or create_engines()."
+        )
+    translate_map = options.get(SCHEMA_TRANSLATE_MAP_KEY) or {}
+    schemas: dict[str | None, set[str]] = {}
+    for tag in hosted:
+        schemas.setdefault(translate_map.get(tag), set()).add(tag)
+    return {schema: frozenset(tags) for schema, tags in schemas.items()}
 
 
 def claimed_schema_tags(bindable: Bindable) -> set[str]:

@@ -119,6 +119,8 @@ for the full explanation of what this guards against and when it no-ops.
 
 ::: oa_configurator.domains.resources.schema_registry.SchemaOwnershipError
 
+::: oa_configurator.domains.resources.schema_registry.SchemaRegistryAccessError
+
 ::: oa_configurator.domains.resources.schema_registry.SchemaRegistryOutdatedError
 
 ::: oa_configurator.domains.resources.schema_registry.UnregisteredSchemaTagError

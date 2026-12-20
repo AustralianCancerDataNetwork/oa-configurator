@@ -78,6 +78,8 @@ Every entry declares an explicit `kind`, discriminating which of the fields belo
 | `vocab_schema` | string | no | CDM only | Vocabulary schema. Falls back to `cdm_schema` when not set. |
 | `results_schema` | string | no | CDM only | Achilles / Atlas results schema |
 
+No two `[databases.*]` entries may use the same schema on one physical database. See [Config-time validation](architecture.md#entry-exclusivity) for what is allowed.
+
 A `RefTo` naming one kind rejects an entry of the other, at construction time, with a "wrong kind" error distinct from "doesn't exist" (`mismatched_kind_refs`).
 
 `omop-config databases add` is a group with one subcommand per kind. Each subcommand only declares the fields that kind actually has. Every example below pairs the resulting TOML with the CLI command that produces it.

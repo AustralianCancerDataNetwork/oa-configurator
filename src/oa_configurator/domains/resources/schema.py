@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
@@ -21,12 +22,14 @@ from ...sensitive import Secret, SecretSafeBaseModel
 from .schema_registry import (
     _SCHEMA_PROVENANCE_SCHEMA,
     CrossDatabaseStatementError,
+    SchemaRegistryAccessError,
     UnregisteredSchemaTagError,
     _check_schema_claim,
     _ensure_schema_registry_table,
     _guard_schema_provenance,
     _lock_schema_registry,
     _register_schema_claim,
+    is_insufficient_privilege,
     physical_schema_of,
 )
 from .sql import (
@@ -40,11 +43,14 @@ from .sql import (
     connection_key,
     enable_sqlite_foreign_keys,
     ensure_schema,
+    fold_schema_name,
     is_ephemeral_url,
     requires_host,
     schema_if_supported,
     supports_schemas,
 )
+
+logger = logging.getLogger(__name__)
 
 MIGRATION_COMMAND = (
     "uv run https://raw.githubusercontent.com/AustralianCancerDataNetwork/oa-configurator/"
@@ -680,9 +686,19 @@ def _process_schema_claims(
                         )
                 if transaction is not None:
                     transaction.commit()
-        except BaseException:
+        except BaseException as exc:
             if transaction is not None:
                 transaction.rollback()
+            if register_claims and is_insufficient_privilege(exc):
+                schemas = sorted({str(claim.physical_schema or "default") for claim in claims})
+                raise SchemaRegistryAccessError(
+                    f"Database entry {database_config_name!r} cannot register schema(s) "
+                    f"{', '.join(schemas)} on {engine.url.host or ''}/{engine.url.database}: user "
+                    f"{engine.url.username!r} lacks a privilege ({str(exc.orig).splitlines()[0]}). A connection "
+                    "that registers claims needs write access to the schema registry. A "
+                    "vocab_connection that uses another user than the primary connection "
+                    "needs that access too. Grant it, or give both connections the same user."
+                ) from exc
             raise
     return translate_map
 
@@ -728,6 +744,26 @@ class DatabaseConfig[KindT: DatabaseKind](SecretSafeBaseModel, Sectioned):
         vocab role may route to a separate connection.
         """
         return self.connection
+
+    @classmethod
+    def schema_fields(cls) -> dict[Role, str]:
+        """Name of the schema field of each role this entry class has."""
+        return {role: name for name, role in _iter_schema_roles(cls)}
+
+    def _schema_for_role(self, role: Role) -> str | None:
+        """Configured schema of *role*, None when it is not set."""
+        field_name = self.schema_fields().get(role)
+        return getattr(self, field_name) if field_name is not None else None
+
+    def role_placements(self) -> dict[Role, tuple[str, str | None]]:
+        """Connection name and effective configured schema of each role of this entry.
+
+        An unset schema stays None, which means the connection's default schema.
+        """
+        return {
+            role: (self.connection_name_for_role(role), self._schema_for_role(role))
+            for role in self.schema_fields()
+        }
 
 
 class GenericDatabaseConfig(DatabaseConfig[Literal[DatabaseKind.GENERIC]], Referenceable):
@@ -808,7 +844,7 @@ class CDMDatabaseConfig(DatabaseConfig[Literal[DatabaseKind.CDM]], Referenceable
         """Effective config-time schema value for role: the role's own
         Role-tagged field if explicitly set, else the field tagged Role.PRIMARY.
         """
-        field_by_role = {r: name for name, r in _iter_schema_roles(type(self))}
+        field_by_role = self.schema_fields()
         if role in field_by_role:
             value = getattr(self, field_by_role[role])
             if value is not None:
@@ -897,6 +933,25 @@ class ResolvedConnection:
         whether a role is genuinely hosted elsewhere.
         """
         return connection_key(self._engine_url)
+
+    def physical_identity(self) -> tuple[str, str | None]:
+        """The physical database and the user this connection logs in as.
+
+        Two connections with one identity are served by one engine. The user
+        is part of it because credentials decide what an engine may do.
+        """
+        return (self.physical_key(), self._engine_url.username)
+
+    def uses_same_engine_as(self, other: ResolvedConnection) -> bool:
+        """Can one engine serve both connections?
+
+        True when both address the same persistent database under the same
+        user. The same database under another user needs its own engine,
+        since the other user's privileges and default schema can differ.
+        """
+        if is_ephemeral_url(self._engine_url) or is_ephemeral_url(other._engine_url):
+            return False
+        return self.physical_identity() == other.physical_identity()
 
     def addresses_same_database_as(self, other: ResolvedConnection) -> bool:
         """Do self and other address the same physical database?
@@ -1326,26 +1381,23 @@ class ResolvedDatabase:
                 "Foreign-key feasibility requires an explicit schema name for this dialect; "
                 f"got from_tag={from_tag!r} -> {from_schema!r}, to_tag={to_tag!r} -> {to_schema!r}."
             )
-        if self.connection_for_schema_tag(from_tag).dialect_name == Dialect.DUCKDB:
-            # DuckDB folds unquoted *and* quoted identifiers to lowercase
-            # (ASCII letters only), so two differently-cased spellings of
-            # the same schema name are the same schema to DuckDB.
-            fold = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-            return from_schema.translate(fold) == to_schema.translate(fold)
-        return from_schema == to_schema
+        dialect_name = self.connection_for_schema_tag(from_tag).dialect_name
+        return fold_schema_name(from_schema, dialect_name) == fold_schema_name(
+            to_schema, dialect_name
+        )
 
     def tags_share_a_transaction(self, *schema_tags: Role | str) -> bool:
         """Can one transaction cover statements against all of *schema_tags*?
 
-        True only when every tag resolves to the same physical database.
-        Nothing provides atomicity across two engines, so a caller needing
-        all-or-nothing behaviour must check this first. Vacuously true for
-        no tags or one tag.
+        True only when every tag resolves to one engine: the same physical
+        database under the same user. Nothing provides atomicity across two
+        engines, even on one database, so a caller needing all-or-nothing
+        behaviour must check this first. Vacuously true for no tags or one tag.
         """
         keys = {
             ("ephemeral", id(connection))
             if is_ephemeral_url(connection._engine_url)
-            else ("persistent", connection.physical_key())
+            else ("persistent", connection.physical_identity())
             for tag in schema_tags
             for connection in (self.connection_for_schema_tag(tag),)
         }
@@ -1371,13 +1423,13 @@ class ResolvedDatabase:
             return configured
 
         resolved = dict(configured)
-        defaults: dict[str, str | None] = {}
+        defaults: dict[tuple[str, str | None], str | None] = {}
         for tag in unset:
             connection = self.connection_for_schema_tag(tag)
-            key = connection.physical_key()
-            if key not in defaults:
-                defaults[key] = self._probe_connection_default(connection, probe_options)
-            resolved[tag] = defaults[key]
+            identity = connection.physical_identity()
+            if identity not in defaults:
+                defaults[identity] = self._probe_connection_default(connection, probe_options)
+            resolved[tag] = defaults[identity]
         return resolved
 
     @staticmethod
@@ -1388,7 +1440,7 @@ class ResolvedDatabase:
         use_built_engine = (
             built_engine is not None
             and options.built_connection is not None
-            and connection.physical_key() == options.built_connection.physical_key()
+            and connection.physical_identity() == options.built_connection.physical_identity()
         )
         engine = (
             built_engine if use_built_engine else connection.create_engine(**options.engine_kwargs)
@@ -1696,9 +1748,16 @@ class ResolvedCDMDatabase(ResolvedDatabase):
         primary = self._build_engine(Role.PRIMARY, **options)
         if (
             self.connection.name == self.vocab_connection.name
-            or self.connection.addresses_same_database_as(self.vocab_connection)
+            or self.connection.uses_same_engine_as(self.vocab_connection)
         ):
             return primary, primary
+        if self.connection.addresses_same_database_as(self.vocab_connection):
+            logger.info(
+                "databases.%s: the primary and vocab connections address the same database "
+                "under different users, so they run as two engines and queries across roles "
+                "run in Python. Use the same user in both connections to run them as one engine.",
+                self.name,
+            )
         return primary, self._build_engine(Role.VOCAB, **options)
 
     def __repr__(self) -> str:

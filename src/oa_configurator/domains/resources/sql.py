@@ -13,12 +13,15 @@ from __future__ import annotations
 import functools
 import ipaddress
 import logging
+import re
 import socket
+import string
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import overload
+from pathlib import Path
+from typing import Any, Final, overload
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
@@ -39,8 +42,14 @@ SCHEMA_TRANSLATE_MAP_KEY = "schema_translate_map"
 # without threading through an entire resolved DB config.
 EXECUTION_OPTION_DATABASE_CONFIG_NAME = "oa_configurator_database_config_name"
 EXECUTION_OPTION_TEST_ONLY = "oa_configurator_test_only"
+EXECUTION_OPTION_ROLE = "oa_configurator_role"
+EXECUTION_OPTION_HOSTED_TAGS = "oa_configurator_hosted_tags"
 
 logger = logging.getLogger(__name__)
+
+# normalized_type() result for a column type the database reports but
+# SQLAlchemy does not recognize. Angle brackets cannot occur in a type name.
+UNRECOGNIZED_TYPE: Final = "<unrecognized>"
 
 # sa.Index.info key acknowledging that something other than DuckDB
 # enforces a partial unique index's uniqueness.
@@ -113,15 +122,13 @@ class DialectProfile:
         (e.g. libpq's 5432). None for a dialect that takes no port. Used to
         make an omitted port and an explicitly-stated default port compare
         as the same physical address.
-    reflects_varchar_length : bool
-        Whether reflecting a declared ``VARCHAR(n)`` column back from the
-        database preserves ``n``.
-    reflects_text_as_varchar : bool
-        Whether reflecting a declared ``TEXT`` column back from the
-        database returns ``VARCHAR`` instead.
-    reflects_float_as_double_precision : bool
-        Whether reflecting a declared unparameterized ``FLOAT`` column back
-        from the database returns ``DOUBLE PRECISION`` instead.
+    reflected_type_names : dict[str, str]
+        Declared type names whose reflection reports a different type. Each
+        key is a regular expression matched against the compiled, lowercased
+        type name with spaces removed, such as ``"text"`` or
+        ``"varchar\\(\\d+\\)"``. Each value is the name reflection reports
+        and may refer to groups of the key, such as ``"numeric(\\1,0)"``. The
+        first matching key applies. A name with no match reflects as itself.
     schema_names_are_catalog_qualified : bool
         Whether ``Inspector.get_schema_names()`` returns names prefixed with
         a catalog (e.g. ``"mydb.main"``) rather than a bare schema name.
@@ -130,6 +137,12 @@ class DialectProfile:
         same physical database. False for a dialect that rejects such a
         key outright, even though two distinct logical tags may still
         share one physical schema and need no cross-schema key at all.
+    folds_schema_names : bool
+        Whether the dialect folds schema names to lowercase, quoted or not,
+        so that differently cased spellings name one schema. Only ASCII
+        letters are folded.
+    supports_grants : bool
+        Whether the dialect has per-table privileges set with ``GRANT``.
     """
 
     system_schemas: frozenset[str]
@@ -137,12 +150,14 @@ class DialectProfile:
     requires_host: bool = True
     default_schema: str | None = None
     default_port: int | None = None
-    reflects_varchar_length: bool = True
-    reflects_text_as_varchar: bool = False
-    reflects_float_as_double_precision: bool = False
+    reflected_type_names: dict[str, str] = field(default_factory=dict)
     schema_names_are_catalog_qualified: bool = False
     supports_cross_schema_fks: bool = True
+    folds_schema_names: bool = False
+    supports_grants: bool = False
 
+
+_ASCII_LOWERCASE: Final = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 _DIALECT_PROFILES: dict[str, DialectProfile] = {
     Dialect.POSTGRESQL: DialectProfile(
@@ -150,12 +165,22 @@ _DIALECT_PROFILES: dict[str, DialectProfile] = {
         supports_schemas=True,
         default_schema="public",
         default_port=5432,
-        reflects_float_as_double_precision=True,
+        reflected_type_names={
+            r"float\((?:[1-9]|1\d|2[0-4])\)": "real",
+            r"float(?:\(\d+\))?": "doubleprecision",
+            r"(?:numeric|decimal)\((\d+)\)": r"numeric(\1,0)",
+            r"decimal\((\d+),(\d+)\)": r"numeric(\1,\2)",
+            "decimal": "numeric",
+            r"n?char": "char(1)",
+            r"nchar\((\d+)\)": r"char(\1)",
+        },
+        supports_grants=True,
     ),
     Dialect.SQLITE: DialectProfile(
         system_schemas=frozenset(),
         supports_schemas=False,
         requires_host=False,
+        reflected_type_names={"doubleprecision": "real"},
         supports_cross_schema_fks=False,
     ),
     Dialect.DUCKDB: DialectProfile(
@@ -164,10 +189,18 @@ _DIALECT_PROFILES: dict[str, DialectProfile] = {
         supports_schemas=True,
         requires_host=False,
         default_schema="main",
-        reflects_varchar_length=False,
-        reflects_text_as_varchar=True,
+        reflected_type_names={
+            r"n?varchar\(\d+\)": "varchar",
+            r"n?char(?:\(\d+\))?": "varchar",
+            "text": "varchar",
+            r"(?:numeric|decimal)\((\d+)\)": r"numeric(\1,0)",
+            r"decimal\((\d+),(\d+)\)": r"numeric(\1,\2)",
+            "float": "real",
+            "doubleprecision": "double",
+        },
         schema_names_are_catalog_qualified=True,
         supports_cross_schema_fks=False,
+        folds_schema_names=True,
     ),
 }
 
@@ -190,6 +223,38 @@ def _profile_for(dialect_name: str) -> DialectProfile:
             f"Unsupported dialect {dialect_name!r}. Supported: "
             f"{sorted(str(d) for d in _DIALECT_PROFILES)}."
         ) from None
+
+
+@contextmanager
+def preserve_create_rules(metadata: sa.MetaData) -> Generator[None, None, None]:
+    """Keep ``create_all()`` and ``drop_all()`` from changing *metadata* for later calls.
+
+    On a dialect that supports ``ALTER``, SQLAlchemy defers circular foreign keys
+    through ``AddConstraint``, which sets a private ``_create_rule`` on each deferred
+    constraint. A later ``create_all()`` on a dialect without ``ALTER`` then omits
+    those foreign keys silently. This restores every constraint's ``_create_rule``
+    on exit.
+
+    Parameters
+    ----------
+    metadata : sqlalchemy.MetaData
+        Metadata whose constraints are saved on entry and restored on exit.
+
+    Examples
+    --------
+    >>> with preserve_create_rules(Base.metadata):  # doctest: +SKIP
+    ...     Base.metadata.create_all(engine)
+    """
+    saved = [
+        (constraint, constraint._create_rule)
+        for table in metadata.tables.values()
+        for constraint in table.constraints
+    ]
+    try:
+        yield
+    finally:
+        for constraint, rule in saved:
+            constraint._create_rule = rule
 
 
 @compiles(AddConstraint, Dialect.DUCKDB)
@@ -417,6 +482,33 @@ def supports_schemas(bindable: Bindable | str) -> bool:
     return _profile_for(dialect_name).supports_schemas
 
 
+def default_schema(bindable: Bindable | str) -> str | None:
+    """The dialect's own default schema name, or None when it has none fixed.
+
+    Parameters
+    ----------
+    bindable : Engine | Connection | Session | str
+        A live bindable, or a dialect name directly.
+    """
+    dialect_name = bindable if isinstance(bindable, str) else _as_bind(bindable).dialect.name
+    return _profile_for(dialect_name).default_schema
+
+
+def fold_schema_name(schema: str, dialect_name: str) -> str:
+    """*schema* as the dialect identifies it, so equal results name one schema.
+
+    Parameters
+    ----------
+    schema : str
+        A physical schema name.
+    dialect_name : str
+        Dialect name, such as "duckdb".
+    """
+    if not _profile_for(dialect_name).folds_schema_names:
+        return schema
+    return schema.translate(_ASCII_LOWERCASE)
+
+
 def schema_if_supported(physical_schema: str | None, bindable: Bindable | str) -> str | None:
     """physical_schema if bindable's dialect has a genuine multi-schema concept, else None."""
     return physical_schema if supports_schemas(bindable) else None
@@ -504,7 +596,11 @@ def connection_key(url: sa.URL) -> str:
     str
         ``"<host>:<port>/<database>"``, empty parts left blank.
     """
-    port = canonical_port(url.get_backend_name(), url.port)
+    backend = url.get_backend_name()
+    if url.host is None and not requires_host(backend) and not is_ephemeral_url(url):
+        # A file database is identified by its resolved path, not by how it is spelled.
+        return f":/{Path(url.database or '').expanduser().resolve()}"
+    port = canonical_port(backend, url.port)
     return f"{canonical_host(url.host) or ''}:{port or ''}/{url.database or ''}"
 
 
@@ -579,40 +675,41 @@ def requires_host(bindable: Bindable | str) -> bool:
     return _profile_for(dialect_name).requires_host
 
 
-def reflects_varchar_length(bindable: Bindable | str) -> bool:
-    """True if reflecting a declared ``VARCHAR(n)`` column preserves ``n``.
+def normalized_type(type_: sa.types.TypeEngine[Any], dialect: sa.engine.Dialect) -> str:
+    """Return the comparison form of *type_* as *dialect* would report it.
+
+    Compiles *type_* for *dialect*, lowercases it and removes spaces. A declared
+    type and the type reflected back from the database compare equal when their
+    normalized forms are equal.
 
     Parameters
     ----------
-    bindable : Engine | Connection | Session | str
-        A live bindable, or a bare dialect name directly (e.g. "duckdb").
+    type_ : sqlalchemy.types.TypeEngine
+        A declared or reflected column type.
+    dialect : sqlalchemy.engine.Dialect
+        The dialect of the database the type is declared on or reflected from.
+
+    Returns
+    -------
+    str
+        The normalized type name, or ``UNRECOGNIZED_TYPE`` when *type_* is a
+        ``NullType``, which is what reflection returns for a database type
+        SQLAlchemy does not know. Callers skip such a column instead of
+        reporting it as drift.
+
+    Notes
+    -----
+    The name is replaced by the first matching entry of the dialect's
+    ``reflected_type_names``, which lists the declared names that reflection
+    reports differently. Other names are returned as compiled.
     """
-    dialect_name = bindable if isinstance(bindable, str) else _as_bind(bindable).dialect.name
-    return _profile_for(dialect_name).reflects_varchar_length
-
-
-def reflects_text_as_varchar(bindable: Bindable | str) -> bool:
-    """True if reflecting a declared ``TEXT`` column returns ``VARCHAR`` instead.
-
-    Parameters
-    ----------
-    bindable : Engine | Connection | Session | str
-        A live bindable, or a bare dialect name directly (e.g. "duckdb").
-    """
-    dialect_name = bindable if isinstance(bindable, str) else _as_bind(bindable).dialect.name
-    return _profile_for(dialect_name).reflects_text_as_varchar
-
-
-def reflects_float_as_double_precision(bindable: Bindable | str) -> bool:
-    """True if reflecting a declared unparameterized ``FLOAT`` column returns ``DOUBLE PRECISION`` instead.
-
-    Parameters
-    ----------
-    bindable : Engine | Connection | Session | str
-        A live bindable, or a bare dialect name directly (e.g. "postgresql").
-    """
-    dialect_name = bindable if isinstance(bindable, str) else _as_bind(bindable).dialect.name
-    return _profile_for(dialect_name).reflects_float_as_double_precision
+    if isinstance(type_, sa.types.NullType):
+        return UNRECOGNIZED_TYPE
+    normalized = type_.compile(dialect=dialect).lower().replace(" ", "")
+    for pattern, reflected in _profile_for(dialect.name).reflected_type_names.items():
+        if match := re.fullmatch(pattern, normalized):
+            return match.expand(reflected)
+    return normalized
 
 
 def system_schemas(bindable: Bindable | str) -> frozenset[str]:
@@ -660,6 +757,24 @@ def ensure_schema(bindable: Engine | Connection, physical_schema: str | None) ->
             conn.execute(ddl)
     else:
         bind.execute(ddl)
+
+
+def enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) -> None:
+    """Turn on foreign key enforcement for a new SQLite connection.
+
+    Parameters
+    ----------
+    dbapi_connection : Any
+        The new DBAPI connection.
+    _connection_record : Any
+        The pool's record for the connection. Unused.
+
+    Notes
+    -----
+    Has the signature of SQLAlchemy's ``connect`` event. SQLite ignores the
+    pragma inside an open transaction, so it must run before the first statement.
+    """
+    dbapi_connection.execute("PRAGMA foreign_keys = ON")
 
 
 @contextmanager
@@ -711,3 +826,46 @@ def autocommit_connection(bindable: Engine | Connection) -> Generator[Connection
     finally:
         bind.rollback()
         bind.execution_options(isolation_level=previous_isolation_level)
+
+
+def table_of(model: type) -> sa.Table:
+    """Return the one table an ORM class stores its rows in.
+
+    Parameters
+    ----------
+    model : type
+        An ORM class whose rows live in a single table. This holds for a plain
+        model and for a single-table-inheritance subclass, which shares its
+        parent's table.
+
+    Returns
+    -------
+    sqlalchemy.Table
+        The table, typed as a table so that ``.c``, ``.schema`` and
+        ``.primary_key`` need no cast.
+
+    Raises
+    ------
+    TypeError
+        If *model* is not an ORM class, or if its rows span several tables, as
+        for a joined-inheritance subclass (parent table joined with its own).
+
+    Notes
+    -----
+    The table is read from the mapper, not from ``__table__``. For a
+    joined-inheritance subclass ``__table__`` is only the subclass's own table,
+    and an unmapped class may carry a ``__table__`` that no mapper uses. For
+    plain models and single-table subclasses the result is the same object as
+    ``__table__``, so schema and ``schema_translate_map`` behaviour are
+    unchanged.
+    """
+    mapper = sa.inspect(model, raiseerr=False)
+    if mapper is None:
+        raise TypeError(f"{model.__qualname__} is not a mapped ORM class")
+    table = mapper.persist_selectable
+    if not isinstance(table, sa.Table):
+        raise TypeError(
+            f"{model.__qualname__} stores its rows in a {type(table).__name__} "
+            "of several tables, not in a single table"
+        )
+    return table

@@ -23,10 +23,11 @@ import sqlalchemy as sa
 import sqlalchemy.orm as so
 from conftest import registry_row as _registry_row
 from sqlalchemy.dialects import registry
-from sqlalchemy.exc import CompileError, InvalidRequestError, SQLAlchemyError
+from sqlalchemy.exc import CompileError, InvalidRequestError, SAWarning, SQLAlchemyError
 from sqlalchemy.schema import AddConstraint, CreateIndex, CreateTable, DropConstraint
 
 from oa_configurator import (
+    UNRECOGNIZED_TYPE,
     Dialect,
     ResolvedCDMDatabase,
     Role,
@@ -36,12 +37,15 @@ from oa_configurator import (
     autocommit_connection,
     ensure_schema,
     find_table_in_other_schemas,
+    normalized_type,
     open_connection,
     physical_schema_of,
     qualified,
     supports_schemas,
+    table_of,
 )
 from oa_configurator.domains.resources.schema_registry import (
+    SchemaRegistry,
     SchemaRegistryOutdatedError,
     _guard_schema_provenance,
     _record_schema_provenance,
@@ -170,7 +174,6 @@ class TestDuckDBDDLShims:
             str(CreateTable(t).compile(dialect=_duckdb_dialect()))
 
     @pytest.mark.duckdb
-    @pytest.mark.db_dialect
     def test_deferred_fk_cycle_creates_and_drops_end_to_end(self, duckdb_db):
         """Real round trip on a committing engine: a two-table FK cycle
         creates (the deferred FK silently skipped) and drops cleanly
@@ -231,7 +234,7 @@ class TestDuckDBPartialIndexPolicy:
         assert "application-enforced policy" in caplog.text
         assert not any(record.levelno == logging.WARNING for record in caplog.records)
 
-    @pytest.mark.parametrize("dialect_name", ["postgresql", "sqlite"])
+    @pytest.mark.parametrize("dialect_name", [d for d in Dialect if d is not Dialect.DUCKDB])
     def test_other_dialects_keep_numeric_and_partial_index_ddl(self, dialect_name):
         """DuckDB's guards must not leak into dialects that support both features."""
         dialect = registry.load(dialect_name)()
@@ -296,7 +299,6 @@ class TestDuckDBSemanticGuardrails:
                 str(CreateTable(child).compile(dialect=_duckdb_dialect()))
 
     @pytest.mark.duckdb
-    @pytest.mark.db_dialect
     def test_duckdb_registry_policy_keeps_python_reservation_check(self, duckdb_db):
         """ensure_schema()/`_register_schema_claim()` run their reservation
         check against a real DuckDB file, which serializes writers itself
@@ -337,7 +339,6 @@ class TestDuckDBSemanticGuardrails:
                 )
 
     @pytest.mark.duckdb
-    @pytest.mark.db_dialect
     def test_explicit_numeric_scale_round_trips(self, duckdb_db):
         """An explicit Numeric(18, 9) must round-trip a value the bare
         Numeric() default (DECIMAL(18, 3)) would have truncated."""
@@ -349,6 +350,233 @@ class TestDuckDBSemanticGuardrails:
         with engine.begin() as connection:
             connection.execute(table.insert(), {"value": value})
             assert connection.scalar(sa.select(table.c.value)) == value
+
+
+class TestTableOf:
+    """table_of() returns a mapped class's table and refuses anything else."""
+
+    def test_returns_the_mapped_table(self):
+        class Base(so.DeclarativeBase):
+            pass
+
+        class Item(Base):
+            __tablename__ = "table_of_item"
+            id: so.Mapped[int] = so.mapped_column(primary_key=True)
+
+        table = table_of(Item)
+        assert isinstance(table, sa.Table)
+        assert table is Item.__table__
+        assert table.primary_key.columns.keys() == ["id"]
+
+    def test_schema_registry_table_is_its_mapped_table(self):
+        assert SchemaRegistry.table() is table_of(SchemaRegistry)
+
+    def test_class_mapped_to_a_join_is_refused(self):
+        class Base(so.DeclarativeBase):
+            pass
+
+        left = sa.Table(
+            "table_of_left", Base.metadata, sa.Column("id", sa.Integer, primary_key=True)
+        )
+        right = sa.Table(
+            "table_of_right",
+            Base.metadata,
+            sa.Column("id", sa.Integer, primary_key=True),
+            sa.Column("left_id", sa.ForeignKey("table_of_left.id")),
+        )
+
+        class Joined(Base):
+            __table__ = sa.join(left, right)
+            id = so.column_property(left.c.id, right.c.left_id)
+            right_id = right.c.id
+
+        with pytest.raises(TypeError, match="Joined stores its rows in a Join"):
+            table_of(Joined)
+
+    def test_unmapped_class_is_refused(self):
+        class Plain:
+            pass
+
+        with pytest.raises(TypeError, match="Plain is not a mapped ORM class"):
+            table_of(Plain)
+
+    def test_unmapped_class_carrying_a_table_is_refused(self):
+        class Carrier:
+            __table__ = sa.Table("table_of_carrier", sa.MetaData(), sa.Column("id", sa.Integer))
+
+        with pytest.raises(TypeError, match="Carrier is not a mapped ORM class"):
+            table_of(Carrier)
+
+    def test_joined_inheritance_subclass_is_refused(self):
+        class Base(so.DeclarativeBase):
+            pass
+
+        class Parent(Base):
+            __tablename__ = "table_of_parent"
+            id: so.Mapped[int] = so.mapped_column(primary_key=True)
+
+        class Child(Parent):
+            __tablename__ = "table_of_child"
+            id: so.Mapped[int] = so.mapped_column(
+                sa.ForeignKey("table_of_parent.id"), primary_key=True
+            )
+
+        assert table_of(Parent) is Parent.__table__
+        with pytest.raises(TypeError, match="Child stores its rows in a Join"):
+            table_of(Child)
+
+    def test_single_table_subclass_returns_the_parent_table(self):
+        class Base(so.DeclarativeBase):
+            pass
+
+        class Parent(Base):
+            __tablename__ = "table_of_single"
+            id: so.Mapped[int] = so.mapped_column(primary_key=True)
+
+        class Child(Parent):
+            pass
+
+        assert table_of(Child) is Parent.__table__
+
+
+def _round_trip_types(dialect_name: str) -> dict[str, sa.types.TypeEngine]:
+    """Column types whose declared and reflected forms must compare equal on a dialect.
+
+    DuckDB refuses a bare Numeric() at compile time, so the unsized forms are
+    declared only where they are accepted.
+    """
+    unsized = (
+        {"numeric_unsized": sa.Numeric(), "decimal_unsized": sa.DECIMAL()}
+        if dialect_name != "duckdb"
+        else {}
+    )
+    return {
+        **unsized,
+        "numeric_10": sa.Numeric(10),
+        "decimal_10": sa.DECIMAL(10),
+        "decimal_10_2": sa.DECIMAL(10, 2),
+        "char_unsized": sa.CHAR(),
+        "nchar_unsized": sa.NCHAR(),
+        "nchar_3": sa.NCHAR(3),
+        "integer": sa.Integer(),
+        "biginteger": sa.BigInteger(),
+        "smallinteger": sa.SmallInteger(),
+        "numeric": sa.Numeric(18, 6),
+        "float": sa.Float(),
+        "float_24": sa.Float(24),
+        "float_53": sa.Float(53),
+        "double": sa.Double(),
+        "double_precision": sa.DOUBLE_PRECISION(),
+        "real": sa.REAL(),
+        "string": sa.String(),
+        "string_20": sa.String(20),
+        "text": sa.Text(),
+        "char_5": sa.CHAR(5),
+        "boolean": sa.Boolean(),
+        "date": sa.Date(),
+        "datetime": sa.DateTime(),
+        "datetime_tz": sa.DateTime(timezone=True),
+        "time": sa.Time(),
+        "large_binary": sa.LargeBinary(),
+        "uuid": sa.Uuid(),
+        "json": sa.JSON(),
+        "interval": sa.Interval(),
+    }
+
+
+def _assert_declared_matches_reflected(engine: sa.Engine) -> None:
+    """Create one column per round-trip type on *engine* and compare each to its reflection."""
+    metadata = sa.MetaData()
+    table = sa.Table(
+        "normalized_type_round_trip",
+        metadata,
+        *[sa.Column(name, type_) for name, type_ in _round_trip_types(engine.dialect.name).items()],
+    )
+    metadata.create_all(engine)
+    try:
+        reflected = {
+            column["name"]: column["type"] for column in sa.inspect(engine).get_columns(table.name)
+        }
+        for column in table.columns:
+            assert normalized_type(column.type, engine.dialect) == normalized_type(
+                reflected[column.name], engine.dialect
+            ), column.name
+    finally:
+        metadata.drop_all(engine)
+
+
+class TestNormalizedType:
+    """normalized_type() folds a type to the form its dialect reflects it as."""
+
+    @pytest.mark.parametrize(
+        "dialect_name, declared, expected",
+        [
+            ("duckdb", sa.Double(), "double"),
+            ("duckdb", sa.DOUBLE_PRECISION(), "double"),
+            ("duckdb", sa.Float(), "double"),
+            ("duckdb", sa.Text(), "varchar"),
+            ("duckdb", sa.String(20), "varchar"),
+            ("duckdb", sa.CHAR(5), "varchar"),
+            ("postgresql", sa.Double(), "doubleprecision"),
+            ("postgresql", sa.Float(), "doubleprecision"),
+            ("postgresql", sa.Float(24), "real"),
+            ("postgresql", sa.Float(53), "doubleprecision"),
+            ("postgresql", sa.String(20), "varchar(20)"),
+            ("postgresql", sa.CHAR(5), "char(5)"),
+            ("postgresql", sa.Numeric(10), "numeric(10,0)"),
+            ("postgresql", sa.DECIMAL(), "numeric"),
+            ("postgresql", sa.DECIMAL(10), "numeric(10,0)"),
+            ("postgresql", sa.DECIMAL(10, 2), "numeric(10,2)"),
+            ("postgresql", sa.CHAR(), "char(1)"),
+            ("postgresql", sa.NCHAR(), "char(1)"),
+            ("postgresql", sa.NCHAR(3), "char(3)"),
+            ("duckdb", sa.Numeric(10), "numeric(10,0)"),
+            ("duckdb", sa.DECIMAL(10), "numeric(10,0)"),
+            ("duckdb", sa.DECIMAL(10, 2), "numeric(10,2)"),
+            ("duckdb", sa.NCHAR(3), "varchar"),
+            ("duckdb", sa.NVARCHAR(4), "varchar"),
+            ("sqlite", sa.Float(), "float"),
+            ("sqlite", sa.String(20), "varchar(20)"),
+        ],
+    )
+    def test_declared_type_folds_to_reflected_form(self, dialect_name, declared, expected):
+        dialect = registry.load(dialect_name)()
+        assert normalized_type(declared, dialect) == expected
+
+    @pytest.mark.parametrize("dialect_name", ["postgresql", "sqlite", "duckdb"])
+    def test_unrecognized_reflected_type_returns_the_sentinel(self, dialect_name):
+        dialect = registry.load(dialect_name)()
+        assert normalized_type(sa.types.NullType(), dialect) == UNRECOGNIZED_TYPE
+
+    @pytest.mark.sqlite
+    def test_declared_and_reflected_types_match_on_sqlite(self, sqlite_db):
+        _assert_declared_matches_reflected(sqlite_db.committing_engine)
+
+    @pytest.mark.duckdb
+    def test_declared_and_reflected_types_match_on_duckdb(self, duckdb_db):
+        _assert_declared_matches_reflected(duckdb_db.committing_engine)
+
+    @pytest.mark.postgresql
+    def test_declared_and_reflected_types_match_on_postgresql(self, pg_db):
+        _assert_declared_matches_reflected(pg_db.committing_engine)
+
+    @pytest.mark.postgresql
+    def test_reflected_type_unknown_to_sqlalchemy_is_unrecognized(self, pg_db):
+        """A column of a database type SQLAlchemy does not know reflects as NullType."""
+        engine = pg_db.committing_engine
+        with engine.begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE normalized_type_unknown (a point, b integer)")
+        try:
+            with pytest.warns(SAWarning, match="Did not recognize type"):
+                columns = {
+                    column["name"]: column["type"]
+                    for column in sa.inspect(engine).get_columns("normalized_type_unknown")
+                }
+            assert normalized_type(columns["a"], engine.dialect) == UNRECOGNIZED_TYPE
+            assert normalized_type(columns["b"], engine.dialect) == "integer"
+        finally:
+            with engine.begin() as connection:
+                connection.exec_driver_sql("DROP TABLE normalized_type_unknown")
 
 
 class TestConnectionKey:
@@ -374,6 +602,24 @@ class TestConnectionKey:
         a = sa.make_url("postgresql://u@localhost:5432/omop")
         b = sa.make_url("postgresql://u@[::1]:5432/omop")
         assert connection_key(a) == connection_key(b)
+
+
+class TestFileDatabaseKey:
+    def test_a_relative_and_an_absolute_path_to_one_file_share_a_key(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        relative = sa.make_url("sqlite:///store.db")
+        absolute = sa.make_url(f"sqlite:///{tmp_path / 'store.db'}")
+        assert connection_key(relative) == connection_key(absolute)
+
+    def test_a_path_with_a_parent_step_shares_the_key_of_the_plain_path(self, tmp_path):
+        plain = sa.make_url(f"sqlite:///{tmp_path / 'store.db'}")
+        stepped = sa.make_url(f"sqlite:///{tmp_path / 'sub' / '..' / 'store.db'}")
+        assert connection_key(plain) == connection_key(stepped)
+
+    def test_different_files_have_different_keys(self, tmp_path):
+        first = sa.make_url(f"sqlite:///{tmp_path / 'a.db'}")
+        second = sa.make_url(f"sqlite:///{tmp_path / 'b.db'}")
+        assert connection_key(first) != connection_key(second)
 
 
 class TestCanonicalHost:
@@ -532,6 +778,7 @@ class TestPhysicalSchemaOf:
             assert physical_schema_of(primary_only, schema_tag=Role.VOCAB) is None
 
 
+@pytest.mark.postgresql
 class TestPhysicalSchemaOfUnregisteredTagValidation:
     """The literal-fallback branch checks the connection's own
     schema_registry table directly. Needs a real, live Postgres
@@ -581,11 +828,13 @@ class TestQualified:
 
 
 class TestSupportsSchemas:
+    @pytest.mark.sqlite
     def test_sqlite_does_not(self, sqlite_db):
         assert supports_schemas(sqlite_db.committing_engine) is False
 
+    @pytest.mark.postgresql
     def test_postgres_does(self, pg_db):
-        """Used pg_db fixture rather than the parametrized engine fixture to prevent skipping this test"""
+        """Needs a real PostgreSQL connection."""
         assert supports_schemas(pg_db.connection) is True
 
     def test_accepts_a_dialect_name_string_directly(self):
@@ -653,6 +902,7 @@ class TestAutocommitConnection:
             conn.close()
 
 
+@pytest.mark.sqlite
 class TestEnsureSchemaSqlite:
     """sqlite has no schema DDL at all. Every call is a no-op, regardless
     of *why* (arbitrary name, None, or "public"), covering the two distinct
@@ -679,6 +929,7 @@ class TestEnsureSchemaSqlite:
         assert sa.inspect(engine).get_schema_names() == before
 
 
+@pytest.mark.postgresql
 class TestEnsureSchemaPostgres:
     """Real CREATE SCHEMA DDL and transaction participation. The one
     ensure_schema() branch sqlite structurally can't reach."""
@@ -720,6 +971,7 @@ class TestEnsureSchemaPostgres:
         assert sa.inspect(conn).get_schema_names() == before
 
 
+@pytest.mark.sqlite
 class TestRegisterSchemaClaim:
     """Every check is scoped to one connection via connection.engine.url,
     so a disposable SQLite connection exercises the real logic; no live
@@ -811,6 +1063,7 @@ class TestRegisterSchemaClaim:
         )  # must not raise, and writes nothing
 
 
+@pytest.mark.postgresql
 class TestRegisterSchemaClaimAlreadyPopulated:
     """Runs at create_engine() time, not deferred until DDL runs. Needs a
     real multi-schema dialect: physical_schema is an arbitrary label on
@@ -857,6 +1110,7 @@ class TestRegisterSchemaClaimAlreadyPopulated:
         )  # must not raise
 
 
+@pytest.mark.sqlite
 class TestReservation:
     """_register_schema_claim(reserved=True)/_reject_reservation_conflict
     guard a physical schema no other owner may use on the same connection,
@@ -1058,6 +1312,7 @@ class TestSystemSchemasFor:
 
 
 class TestFindTableInOtherSchemas:
+    @pytest.mark.postgresql
     def test_finds_a_table_relocated_to_another_schema(self, pg_db):
         conn = pg_db.connection
         expected = f"test_{uuid.uuid4().hex[:8]}"
@@ -1068,6 +1323,7 @@ class TestFindTableInOtherSchemas:
         found = find_table_in_other_schemas(conn, "orphan", physical_schema=expected)
         assert found == (actual,)
 
+    @pytest.mark.postgresql
     def test_empty_when_table_only_exists_where_expected(self, pg_db):
         conn = pg_db.connection
         expected = f"test_{uuid.uuid4().hex[:8]}"
@@ -1076,17 +1332,20 @@ class TestFindTableInOtherSchemas:
         found = find_table_in_other_schemas(conn, "present", physical_schema=expected)
         assert found == ()
 
+    @pytest.mark.postgresql
     def test_empty_when_table_does_not_exist_anywhere(self, pg_db):
         found = find_table_in_other_schemas(
             pg_db.connection, "nonexistent_table_xyz", physical_schema="public"
         )
         assert found == ()
 
+    @pytest.mark.postgresql
     def test_excludes_postgres_system_schemas(self, pg_db):
         found = find_table_in_other_schemas(pg_db.connection, "pg_tables", physical_schema="public")
         assert "information_schema" not in found
         assert "pg_catalog" not in found
 
+    @pytest.mark.postgresql
     def test_finds_a_table_in_a_schema_whose_name_contains_a_literal_dot(self, pg_db):
         """A quoted Postgres schema name with a literal dot (e.g. "a.b") must
         not be mistaken for a DuckDB-style catalog-qualified name and have
@@ -1101,7 +1360,6 @@ class TestFindTableInOtherSchemas:
         assert found == (dotted,)
 
     @pytest.mark.duckdb
-    @pytest.mark.db_dialect
     def test_finds_a_table_relocated_to_another_schema_on_duckdb(self, duckdb_db):
         """get_schema_names() on DuckDB returns catalog-qualified names
         (e.g. "mydb.main"), so the current schema (bare "main") must not
@@ -1116,12 +1374,12 @@ class TestFindTableInOtherSchemas:
         assert found[0].rsplit(".", 1)[-1] == "other"
 
     @pytest.mark.duckdb
-    @pytest.mark.db_dialect
     def test_excludes_duckdb_system_and_temp_catalogs(self, duckdb_db):
         found = find_table_in_other_schemas(duckdb_db.connection, "tables", physical_schema="main")
         assert found == ()
 
 
+@pytest.mark.postgresql
 class TestGuardSchemaProvenance:
     """Guard's core drift semantics, exercised against real Postgres:
     SQLite's supports_schemas()=False collapses every schema_tag to the
@@ -1348,6 +1606,7 @@ class TestGuardSchemaProvenance:
         assert (row.database_config_name, row.physical_schema) == ("entry_a", schema_a)
 
 
+@pytest.mark.sqlite
 class TestGuardSchemaProvenanceSqlite:
     """physical_schema=None means this dialect has no schema concept at
     all (e.g. SQLite): nothing to protect, nothing to check, regardless
@@ -1384,6 +1643,7 @@ class TestGuardSchemaProvenanceSqlite:
             pass  # must not raise: nothing is tracked for this dialect at all
 
 
+@pytest.mark.postgresql
 class TestRecordSchemaProvenance:
     def test_blank_reason_raises(self, pg_db):
         db_name = f"ack_{uuid.uuid4().hex[:8]}"
@@ -1586,6 +1846,7 @@ class TestRecordSchemaProvenance:
             )
 
 
+@pytest.mark.postgresql
 class TestProvenanceClaimAfterAcknowledgment:
     def test_registry_table_created_by_acknowledgment_is_not_pre_existing_data(self, pg_db):
         conn = pg_db.connection
@@ -1743,7 +2004,6 @@ class TestIntraProcessRegistryLock:
     """
 
     @pytest.mark.duckdb
-    @pytest.mark.db_dialect
     def test_eight_concurrent_threads_claiming_against_one_duckdb_file_all_succeed(self, tmp_path):
         import concurrent.futures
 
@@ -1763,6 +2023,7 @@ class TestIntraProcessRegistryLock:
         assert failures == [], f"{len(failures)}/8 workers failed: {failures}"
 
 
+@pytest.mark.postgresql
 class TestOutdatedRegistryLayout:
     def test_a_registry_with_connection_key_raises(self, pg_db):
         conn = pg_db.connection

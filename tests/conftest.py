@@ -7,6 +7,7 @@ All tests use StackConfig.for_session() or tmp_path.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import socket
 
 import pytest
@@ -51,6 +52,27 @@ _FIELD_BY_DIALECT = {
 assert set(_FIELD_BY_DIALECT) == {param.values[0] for param in DIALECT_PARAMS}, (
     "_FIELD_BY_DIALECT is missing an entry for a dialect DIALECT_PARAMS now covers."
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolated_logger_state():
+    """Undo what a test does to the loggers' handlers, level and propagation.
+
+    ``configure_logging`` turns propagation off for its namespaces. Left that way,
+    later tests using ``caplog`` see nothing, since its handler sits on the root logger.
+    """
+    manager = logging.getLogger().manager
+    saved = {
+        name: (logger.handlers[:], logger.level, logger.propagate)
+        for name, logger in manager.loggerDict.items()
+        if isinstance(logger, logging.Logger)
+    }
+    yield
+    for name, logger in manager.loggerDict.items():
+        if isinstance(logger, logging.Logger):
+            logger.handlers, logger.level, logger.propagate = saved.get(
+                name, ([], logging.NOTSET, True)
+            )
 
 
 def registry_row(
@@ -127,7 +149,7 @@ def pg_host_aliases(pg_connection_config) -> tuple[str, str]:
     """Two spellings of the host pg_db is reached at: its name and its IP.
 
     A loopback IP pairs with ``localhost``. A server addressed by an
-    IP that is not loopback has no second spelling, so the test is skipped.
+    IP that is not loopback has no second spelling, so the test fails.
     """
     host = pg_connection_config.host
     try:
@@ -136,7 +158,11 @@ def pg_host_aliases(pg_connection_config) -> tuple[str, str]:
         return host, socket.gethostbyname(host)
     if address.is_loopback:
         return "localhost", host
-    pytest.skip(f"test_db_pg is addressed by the non-loopback IP {host}; no second spelling")
+    pytest.fail(
+        f"test_db_pg is addressed by the non-loopback IP {host}, which has no second spelling. "
+        "Address it by hostname or a loopback IP.",
+        pytrace=False,
+    )
 
 
 @pytest.fixture

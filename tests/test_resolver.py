@@ -101,6 +101,7 @@ class TestSQLiteForeignKeys:
         )
         return Resolver(cfg).resolve_connection("db").create_engine()
 
+    @pytest.mark.sqlite
     def test_every_pooled_connection_has_enforcement_on(self, tmp_path):
         engine = self._engine(tmp_path)
         try:
@@ -110,6 +111,7 @@ class TestSQLiteForeignKeys:
         finally:
             engine.dispose()
 
+    @pytest.mark.sqlite
     def test_child_inserted_before_its_parent_is_refused(self, tmp_path):
         engine = self._engine(tmp_path)
         metadata = sa.MetaData()
@@ -130,6 +132,7 @@ class TestSQLiteForeignKeys:
         finally:
             engine.dispose()
 
+    @pytest.mark.sqlite
     def test_listener_attached_afterwards_can_turn_enforcement_off(self, tmp_path):
         engine = self._engine(tmp_path)
 
@@ -143,12 +146,12 @@ class TestSQLiteForeignKeys:
         finally:
             engine.dispose()
 
+    @pytest.mark.sqlite
     def test_isolated_test_database_has_enforcement_on(self, sqlite_db):
         with sqlite_db.committing_engine.connect() as connection:
             assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
 
     @pytest.mark.duckdb
-    @pytest.mark.db_dialect
     def test_other_dialects_get_no_sqlite_listener(self, tmp_path):
         engine = self._engine(tmp_path, dialect=Dialect.DUCKDB, filename="fk.duckdb")
         try:

@@ -27,6 +27,7 @@ from oa_configurator import (
     references_to,
     remove_tool_section,
     rename_entry,
+    set_entry,
 )
 from oa_configurator.references import (
     Referenceable,
@@ -719,6 +720,148 @@ class TestCloneEntry:
     def test_refusals(self, section, source, new, message):
         with pytest.raises(ConfigurationError, match=message):
             clone_entry(_pg_stack(), section, source, new)
+
+
+class TestSetEntry:
+    def test_new_entry_is_appended_and_input_kept(self):
+        cfg = _pg_stack()
+
+        planned = set_entry(
+            cfg, "providers", "p2", ProviderConfig(provider="ollama"), package_configs=REGISTRY
+        )
+
+        assert list(planned.providers) == ["p", "p2"]
+        assert list(cfg.providers) == ["p"]
+
+    def test_existing_entry_is_replaced_and_input_kept(self):
+        cfg = _pg_stack()
+
+        planned = set_entry(
+            cfg,
+            "providers",
+            "p",
+            ProviderConfig(provider="ollama", api_key="new"),
+            package_configs=REGISTRY,
+        )
+
+        assert list(planned.providers) == ["p"]
+        assert planned.providers["p"].api_key == "new"
+        assert cfg.providers["p"].api_key == _CANARY
+
+    def test_keeps_the_loaded_path(self, tmp_path):
+        cfg = _pg_stack()
+        cfg.bind_loaded_path(tmp_path / "config.toml")
+
+        planned = set_entry(
+            cfg, "providers", "p2", ProviderConfig(provider="ollama"), package_configs=REGISTRY
+        )
+
+        assert planned.loaded_path == cfg.loaded_path
+
+    def test_entry_pointing_at_a_missing_target_is_refused(self):
+        with pytest.raises(ConfigurationError, match="unknown provider"):
+            set_entry(
+                _pg_stack(),
+                "models",
+                "m2",
+                ModelConfig(provider="ghost", model="x"),
+                package_configs=REGISTRY,
+            )
+
+    @pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
+    def test_invalid_entry_is_refused_without_the_value(self):
+        broken = ConnectionConfig.model_construct(
+            dialect="postgresql+psycopg", host="h", port=_CANARY, database_name="d"
+        )
+
+        with pytest.raises(ConfigurationError) as exc_info:
+            set_entry(_pg_stack(), "connections", "broken", broken, package_configs=REGISTRY)
+
+        assert "port" in str(exc_info.value)
+        assert _CANARY not in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        ("section", "name", "message"),
+        [
+            ("tools", "p2", "Cannot set an entry in"),
+            ("providers", "", "not a valid provider name"),
+            ("providers", " p2", "not a valid provider name"),
+        ],
+    )
+    def test_refusals(self, section, name, message):
+        with pytest.raises(ConfigurationError, match=message):
+            set_entry(
+                _pg_stack(),
+                section,
+                name,
+                ProviderConfig(provider="ollama"),
+                package_configs=REGISTRY,
+            )
+
+    def test_entry_of_another_section_is_refused(self):
+        entry = ModelConfig(provider="p", model="m")
+
+        with pytest.raises(ConfigurationError, match="belongs in 'models', not 'providers'"):
+            set_entry(_pg_stack(), "providers", "x", entry, package_configs=REGISTRY)
+
+    def test_class_change_is_refused_when_a_package_depends_on_the_old_class(self):
+        cfg = _pg_stack(tools={"db_tool": {"cdm_db": "cdm_db"}})
+
+        with pytest.raises(ConfigurationError, match="db_tool"):
+            set_entry(
+                cfg,
+                "databases",
+                "cdm_db",
+                GenericDatabaseConfig(connection="prod"),
+                package_configs=REGISTRY,
+            )
+
+    def test_class_change_is_refused_when_a_tool_section_cannot_be_inspected(self):
+        cfg = _pg_stack(tools={"mystery": {}})
+
+        with pytest.raises(
+            ConfigurationError, match=r"no known package class for \[tools.mystery\]"
+        ):
+            set_entry(
+                cfg,
+                "databases",
+                "cdm_db",
+                GenericDatabaseConfig(connection="prod"),
+                package_configs=REGISTRY,
+            )
+
+    def test_class_change_is_allowed_when_no_package_depends_on_it(self):
+        cfg = _pg_stack(
+            connections={"prod": _pg(), "other": _pg(database_name="other")},
+            databases={
+                "cdm_db": CDMDatabaseConfig(connection="prod", cdm_schema="cdm"),
+                "emb": CDMDatabaseConfig(connection="other", cdm_schema="cdm"),
+            },
+            tools={"db_tool": {"cdm_db": "cdm_db"}},
+        )
+
+        planned = set_entry(
+            cfg,
+            "databases",
+            "emb",
+            GenericDatabaseConfig(connection="prod"),
+            package_configs=REGISTRY,
+        )
+
+        assert isinstance(planned.databases["emb"], GenericDatabaseConfig)
+
+    def test_ordinary_edit_needs_no_package_class(self):
+        cfg = _pg_stack(tools={"mystery": {}})
+
+        planned = set_entry(
+            cfg,
+            "providers",
+            "p",
+            ProviderConfig(provider="ollama", api_key="new"),
+            package_configs=REGISTRY,
+        )
+
+        assert planned.providers["p"].api_key == "new"
 
 
 class TestDeleteEntry:

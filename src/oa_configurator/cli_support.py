@@ -16,7 +16,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Annotated, Any, NoReturn
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from .issues import ConfigIssue, ConfigIssuesError, ConfigurationError, IssueCode, issue_context
 from .package_base import PackageConfigBase, package_entry_points
@@ -28,10 +28,11 @@ from .references import (
     discover_package_configs,
     mismatched_kind_refs,
     remove_tool_section,
+    set_entry,
     unresolved_refs,
 )
 from .resolver import _check_missing_required, _flag_name, _is_flag_settable, _resolve_named_entry
-from .sensitive import MASK, is_sensitive, sanitized_errors
+from .sensitive import MASK, is_sensitive
 from .stack_config import StackConfig
 
 
@@ -213,11 +214,11 @@ def _check_entry_refs(entry: BaseModel, config: StackConfig) -> None:
 def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None) -> None:
     """Shared body for every `<section> add <name>` command.
 
-    Before saving, re-validates the whole config with the new entry
-    substituted in, so replacing an existing entry with one of a
-    different concrete class (e.g. re-adding a database under a
-    different ``--kind``) is refused if something still depends on the
-    old class, instead of silently breaking that reference.
+    Gathers the entry, then saves the stack returned by
+    :func:`~oa_configurator.references.set_entry`. That validates the whole
+    stack, so replacing an entry with one of a different concrete class (e.g.
+    re-adding a database under a different ``--kind``) is refused if an entry
+    or a package section still depends on the old class.
     """
     import typer
     from rich.console import Console
@@ -242,7 +243,7 @@ def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None)
         _check_missing_required(
             missing_required, non_interactive=flags is not None, section=section, entry=name
         )
-    assert entry is not None  # guaranteed by the missing_required check above
+    assert isinstance(entry, Sectioned)  # guaranteed by the missing_required check above
     _check_entry_refs(entry, config)
 
     if existing is not None and type(existing) is not type(entry):
@@ -251,19 +252,19 @@ def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None)
             f"{type(entry).__name__}. Anything referencing it as the old type will break."
         )
 
-    candidate_sections = {s: dict(getattr(config, s)) for s in StackConfig.entry_sections()}
-    candidate_sections[section][name] = entry
+    package_configs, problems = discover_package_configs()
     try:
-        StackConfig(**candidate_sections, tools=config.tools, logging=config.logging)
-    except ValidationError as exc:
-        err_console.print(f"[red bold]Saving {name!r} would make the config invalid:[/red bold]")
-        for error in sanitized_errors(exc):
-            for problem in error["msg"].removeprefix("Value error, ").splitlines():
-                err_console.print(f"  - {escape(problem)}")
-        raise typer.Exit(1)
+        planned = set_entry(config, section, name, entry, package_configs=package_configs)
+    except ConfigurationError as exc:
+        from rich.markup import escape
 
-    section_dict[name] = entry
-    _save_stack_config_or_exit(config, expected_revision=revision)
+        err_console.print(f"[red bold]Saving {name!r} would make the config invalid:[/red bold]")
+        for problem in str(exc).splitlines():
+            err_console.print(f"  - {escape(problem)}")
+        _print_package_problems(config, package_configs, problems)
+        raise typer.Exit(1) from None
+
+    _save_stack_config_or_exit(planned, expected_revision=revision)
     console.print(
         f"[green]✓[/green] Saved \\[{section}.{name}] to [dim]{active_config_path()}[/dim]"
     )

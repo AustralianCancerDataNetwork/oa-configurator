@@ -12,9 +12,9 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, Self, get_args
 
-from pydantic import ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 from .domains.llm.schema import ModelConfig, ProviderConfig
 from .domains.resources.schema import (
@@ -22,6 +22,7 @@ from .domains.resources.schema import (
     DatabaseEntry,
 )
 from .domains.vector_stores.schema import VectorStoreConfig
+from .issues import ConfigurationError
 from .logging_config import LoggingConfig
 from .references import (
     Sectioned,
@@ -30,7 +31,7 @@ from .references import (
     mismatched_kind_refs,  # noqa: F401
     unresolved_refs,  # noqa: F401
 )
-from .sensitive import SecretSafeBaseModel
+from .sensitive import SecretSafeBaseModel, sanitized_errors
 from .stack_validation import validate_stack
 
 logger = logging.getLogger(__name__)
@@ -143,6 +144,39 @@ class StackConfig(SecretSafeBaseModel):
     def bind_loaded_path(self, path: Path) -> None:
         """Record the path of the TOML file this config was loaded from."""
         self._loaded_path = path.expanduser().resolve()
+
+    def validated(self) -> Self:
+        """Return a fully revalidated copy of this stack, keeping its loaded path.
+
+        Used on a candidate built by editing a copy, so that every field and
+        every reference between entries is checked on the whole stack.
+
+        Returns
+        -------
+        StackConfig
+            The validated copy.
+
+        Raises
+        ------
+        ConfigurationError
+            If the stack is invalid. The message holds one problem per line,
+            with its field location where it has one, and never the rejected
+            values.
+        """
+        try:
+            planned = type(self).model_validate(self.model_dump(mode="python"))
+        except ValidationError as exc:
+            raise ConfigurationError(
+                "\n".join(
+                    (f"{'.'.join(str(part) for part in error['loc'])}: " if error["loc"] else "")
+                    + problem
+                    for error in sanitized_errors(exc)
+                    for problem in error["msg"].removeprefix("Value error, ").splitlines()
+                )
+            ) from None
+        if self.loaded_path is not None:
+            planned.bind_loaded_path(self.loaded_path)
+        return planned
 
     @property
     def loaded_path(self) -> Path | None:

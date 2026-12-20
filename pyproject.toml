@@ -5,6 +5,7 @@ description = "Shared configuration and database-resolution layer for the OMOP-o
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+  "alembic>=1.16,<2",
   "filelock>=3.12,<4",
   "pydantic>=2.7,<3",
   "rich>=13,<15",
@@ -40,13 +41,7 @@ postgres = [
 ]
 
 duckdb = [
-  "duckdb-sqlalchemy>=1.5",
-  # <2.0.59: duckdb-sqlalchemy renders an autoincrement key's sequence as a
-  # string literal in DEFAULT nextval(...); under a schema_translate_map that
-  # literal holds a __[SCHEMA_...] placeholder, which SQLAlchemy 2.0.59+ rejects
-  # with a CompileError for every such table in a tagged schema. Lift once
-  # duckdb-sqlalchemy quotes the sequence name without render_literal_value.
-  "sqlalchemy<2.0.59",
+  "duckdb-sqlalchemy>=2.0.1.1",
 ]
 
 [project.scripts]
@@ -75,12 +70,25 @@ cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true 
 [tool.ruff]
 line-length = 100
 
+[tool.ruff.lint]
+extend-select = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"sqlalchemy.create_engine".msg = "Get a database from an isolated_test_database fixture."
+"sqlalchemy.engine.create_engine".msg = "Get a database from an isolated_test_database fixture."
+"sqlite3.connect".msg = "Get a database from an isolated_test_database fixture."
+"duckdb.connect".msg = "Get a database from an isolated_test_database fixture."
+"pytest.importorskip".msg = "CI installs every extra, so a missing dependency must fail, not skip."
+
+[tool.ruff.lint.per-file-ignores]
+"src/**" = ["TID251"]
+"migrations/**" = ["TID251"]
+"tests/conftest.py" = ["TID251"]
+# Tests of the engine guards build unvetted engines on purpose.
+"tests/test_testing.py" = ["TID251"]
+
 [tool.pytest.ini_options]
-addopts = "-m 'not db_dialect'"
-markers = [
-    "db_dialect: requires a live database connection for a specific dialect (excluded by default, see addopts)",
-    "postgresql: requires a live Postgres connection",
-]
+addopts = "--strict-markers"
 
 [tool.ty.rules]
 # raises on stale suppressions

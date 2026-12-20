@@ -222,6 +222,7 @@ def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None)
     """
     import typer
     from rich.console import Console
+    from rich.markup import escape
 
     from .loader import active_config_path
 
@@ -257,10 +258,9 @@ def _add_entry(target: type[Sectioned], name: str, flags: dict[str, Any] | None)
     except ConfigurationError as exc:
         from rich.markup import escape
 
-        err_console.print(
-            f"[red bold]Saving {name!r} would make the config invalid:[/red bold] "
-            f"{escape(str(exc))}"
-        )
+        err_console.print(f"[red bold]Saving {name!r} would make the config invalid:[/red bold]")
+        for problem in str(exc).splitlines():
+            err_console.print(f"  - {escape(problem)}")
         _print_package_problems(config, package_configs, problems)
         raise typer.Exit(1) from None
 

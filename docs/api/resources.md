@@ -119,6 +119,14 @@ for the full explanation of what this guards against and when it no-ops.
 
 ::: oa_configurator.domains.resources.schema_registry.SchemaOwnershipError
 
+::: oa_configurator.domains.resources.schema_registry.SchemaRegistryAccessError
+
 ::: oa_configurator.domains.resources.schema_registry.SchemaRegistryOutdatedError
 
 ::: oa_configurator.domains.resources.schema_registry.UnregisteredSchemaTagError
+
+## Creating a database
+
+See [Create a database](../migrations.md#create-a-database) for stamping the schema revision on creation.
+
+::: oa_configurator.domains.resources.creation

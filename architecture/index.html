@@ -16,7 +16,7 @@
         <link rel="prev" href="../quickstart/">
       
       
-        <link rel="next" href="../migration-1.0/">
+        <link rel="next" href="../upgrading-from-1.x/">
       
       
         
@@ -539,10 +539,38 @@
   <a href="#entry-exclusivity" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Config-time entry exclusivity
+        Config-time validation
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Config-time validation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#allowed-topologies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Allowed topologies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-the-user-decides" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the user decides
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -605,33 +633,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../migration-1.0/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Migrating from 0.x
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../upgrading-from-1.x/" class="md-nav__link">
         
   
@@ -674,10 +675,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
         
           
-          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
             
   
   
@@ -695,8 +696,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -825,6 +826,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../integration/" class="md-nav__link">
         
   
@@ -875,10 +904,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
         
           
-          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
             
   
   
@@ -896,8 +925,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_7">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1166,6 +1195,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../api/migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/logging/" class="md-nav__link">
         
   
@@ -1384,10 +1441,38 @@
   <a href="#entry-exclusivity" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Config-time entry exclusivity
+        Config-time validation
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Config-time validation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#allowed-topologies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Allowed topologies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-the-user-decides" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the user decides
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1622,33 +1707,167 @@
 <p>None of these commands move data automatically. Resolving a genuine migration is always an explicit, operator-run action with its own reasoning recorded.</p>
 </div>
 <hr />
-<h2 id="entry-exclusivity">Config-time entry exclusivity<a class="headerlink" href="#entry-exclusivity" title="Permanent link">&para;</a></h2>
-<p><code>StackConfig</code> validates at load time that no two independent entries can be configured against the same physical connection in a way that would make the schema registry's per-entry scoping above load-bearing in the first place:</p>
-<ul>
-<li>No two <code>[connections.*]</code> entries may describe the same <code>(dialect, host, port, database_name, user)</code> identity<ul>
-<li>differing only by <code>user</code> (e.g. a low-privilege app role vs. an admin role against the same server) is a legitimate, distinct connection. </li>
-<li><strong>Exceptions</strong>:<ul>
-<li><code>test_only</code> connections: tests routinely clone the one real test server under several connection names purely to exercise multi-connection routing, with no need for genuine physical separation and </li>
-<li>any genuinely ephemeral SQLite URL: two engines on the same <code>:memory:</code> URL are, by SQLAlchemy's own semantics, disconnected databases, not the same one.</li>
-</ul>
-</li>
-</ul>
-</li>
-<li>No two CDM database entries, and no two vector-store entries, may share a primary-connection identity<ul>
-<li>Deliberately not cross-checked against each other: a vector store's backing database sharing a connection with a CDM entry is the "extend this CDM's database with embedding storage" pattern, and must stay legal.</li>
-</ul>
-</li>
-<li>Several CDM entries sharing one <code>vocab_connection</code> is explicitly allowed and unchecked<ul>
-<li>the standard OMOP pattern: one shared vocabulary reused across many CDM instances</li>
-<li>only each entry's own primary connection participates in the exclusivity check above.</li>
-</ul>
-</li>
-<li>A CDM's <code>vocab_connection</code> physically coinciding with <em>another</em> entry's primary connection is allowed but logs a warning<ul>
-<li>most likely a copy-paste/typo, to flag without forbidding a deliberate choice.</li>
-<li>the registry's per-entry keying keeps it drift-safe</li>
-</ul>
-</li>
-</ul>
+<h2 id="entry-exclusivity">Config-time validation<a class="headerlink" href="#entry-exclusivity" title="Permanent link">&para;</a></h2>
+<p><code>StackConfig</code> validates at load time which entries may coexist. One function, <code>validate_stack</code> in <code>oa_configurator.stack_validation</code>, runs every rule in four layers and reports every violation it finds in one error. A reference that does not resolve is reported alone, since the later rules read through references. <code>Resolver.with_overrides</code> rebuilds a <code>StackConfig</code>, so overrides are checked the same way.</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>What it decides</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>shape</td>
+<td>every reference names an entry of the right kind, and the connections of one database entry agree on <code>test_only</code></td>
+</tr>
+<tr>
+<td>capabilities</td>
+<td>schemas are only set where the dialect has schemas, and the names are usable (not blank, padded, over 63 bytes or a system schema)</td>
+</tr>
+<tr>
+<td>placement</td>
+<td>which physical database and schema each role of each database entry lands on</td>
+</tr>
+<tr>
+<td>credentials</td>
+<td>whether two connection entries are duplicates</td>
+</tr>
+</tbody>
+</table>
+<p>A placement is a physical database (<code>host:port/database</code>, written <code>connection_key</code>) plus a physical schema. The user is not part of it, so a database is one database whoever logs in to it. An unset schema counts as the dialect's default schema (<code>public</code> on Postgres, <code>main</code> on DuckDB), and a dialect without schemas has none. A file database is keyed by its resolved path.</p>
+<h3 id="allowed-topologies">Allowed topologies<a class="headerlink" href="#allowed-topologies" title="Permanent link">&para;</a></h3>
+<p>Everything not listed is rejected.</p>
+<table>
+<thead>
+<tr>
+<th>Topology</th>
+<th>Postgres</th>
+<th>DuckDB</th>
+<th>SQLite</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>one CDM entry on its own connection</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>split CDM, <code>vocab_connection</code> on another database</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>several CDM entries on one connection, all schemas different</td>
+<td>yes</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td>several CDM entries sharing one <code>vocab_connection</code>, vocab schemas different</td>
+<td>yes</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td>several CDM entries using one shared vocab schema, set or unset</td>
+<td>yes</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td>a CDM entry whose <code>vocab_connection</code> is another entry's connection, schemas different</td>
+<td>yes</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td>a CDM entry and a generic entry on one connection, schemas different</td>
+<td>yes</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td>several vector stores on one connection, schemas different</td>
+<td>yes</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td>two entries in any other shared schema, including both unset</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>two vector stores backed by one database entry</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>two connection entries with the same database and user</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>a <code>test_only</code> connection on a production database</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<p>No two database entries may share a schema, except a schema that every entry using it uses only for its vocab role. Vocabulary tables are the same in every CDM, so such a schema is one shared vocabulary. Table names are defined in code, so the config cannot show that two entries would not create a table of the same name, and the database does not catch it either: <code>create_all</code> skips an existing table by name without comparing columns, and the clash only surfaces later as a failing query. Give one entry its own schema or its own database. DuckDB folds schema names to lowercase, so <code>CDM</code> and <code>cdm</code>, or <code>MAIN</code> and an unset schema, are one schema there. Postgres compares schema names as written. SQLite has no schemas, so it holds one entry per database file. Two entries on in-memory databases never share a schema, because each connection is a database of its own.</p>
+<h3 id="where-the-user-decides">Where the user decides<a class="headerlink" href="#where-the-user-decides" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Decision</th>
+<th>User matters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>two connection entries are duplicates</td>
+<td>yes, same database and same user</td>
+</tr>
+<tr>
+<td>credentials an engine is built with</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>two roles run on one engine</td>
+<td>yes, same database and same user</td>
+</tr>
+<tr>
+<td>a foreign key spans two schemas</td>
+<td>yes, since it needs one engine and the privileges can differ</td>
+</tr>
+<tr>
+<td>the default schema probed for an unset schema</td>
+<td>yes, it can differ per user</td>
+</tr>
+<tr>
+<td>two entries share a schema</td>
+<td>no</td>
+</tr>
+<tr>
+<td>a <code>test_only</code> connection twins a production one</td>
+<td>no</td>
+</tr>
+<tr>
+<td>schema registry rows</td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<p>A CDM entry whose <code>vocab_connection</code> addresses the same database as another user gets two engines, so queries across roles run in Python. oa-configurator logs one info line saying so. Using the same user in both connections gives one engine.</p>
+<p>Each engine registers its schema claims in the schema registry of its database, and creates a missing schema. A vocab connection with a user other than the primary connection's therefore needs write access to the registry. Without that access, building the engines raises <code>SchemaRegistryAccessError</code>, which names the entry, the user and the schemas.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <ul>

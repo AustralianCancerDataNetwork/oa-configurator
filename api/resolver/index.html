@@ -343,33 +343,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../migration-1.0/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Migrating from 0.x
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../upgrading-from-1.x/" class="md-nav__link">
         
   
@@ -412,10 +385,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
         
           
-          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
             
   
   
@@ -433,8 +406,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -563,6 +536,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../integration/" class="md-nav__link">
         
   
@@ -613,10 +614,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
         
           
-          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
             
   
   
@@ -634,8 +635,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
-          <label class="md-nav__title" for="__nav_7">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1201,6 +1202,34 @@
     
   
     PackageConfigBase
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrations
   
 
     
@@ -2369,11 +2398,11 @@ just names an entry here (e.g. <code>embedding_model_name = "embed-default"</cod
     <div class="doc doc-contents ">
 
         <p>Resolve and validate a package's own typed <code>[tools.&lt;name&gt;]</code> section.</p>
-<p>Validates every <code>RefTo</code>-marked field (e.g. a package's own
-<code>cdm_db</code>/<code>embedding_model_name</code>) resolves to a configured entry.
-Unlike :meth:<code>resolve_tool</code>, a missing tool section itself is not
-an error here, since a package's own fields may all have usable
-defaults even before <code>omop-config configure</code> has been run.</p>
+<p>A field listed under :attr:<code>PackageConfigBase.unset_key</code> is <code>None</code>.
+Class defaults are not used.
+Every <code>RefTo</code>-marked field (e.g. a package's own
+<code>cdm_db</code>/<code>embedding_model_name</code>) must resolve to a configured
+entry.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -2423,7 +2452,7 @@ defaults even before <code>omop-config configure</code> has been run.</p>
             <td>
               <div class="doc-md-description">
                 <p>An instance of <em>cls</em> validated from its <code>[tools.&lt;name&gt;]</code>
-section (or an empty dict, if not yet configured).</p>
+section.</p>
               </div>
             </td>
           </tr>
@@ -2446,7 +2475,9 @@ section (or an empty dict, if not yet configured).</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>If a <code>RefTo</code>-marked field names an entry that doesn't exist,
+                <p>If a field is neither stored nor listed as set to <code>None</code>, as
+for a field the package added after the section was configured, if a
+<code>RefTo</code>-marked field names an entry that doesn't exist,
 names an entry of the wrong concrete subtype (e.g. a
 <code>RefTo(CDMDatabaseConfig)</code> field pointing at a
 <code>GenericDatabaseConfig</code> entry), or names a database whose

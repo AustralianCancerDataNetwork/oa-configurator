@@ -343,33 +343,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../migration-1.0/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Migrating from 0.x
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../upgrading-from-1.x/" class="md-nav__link">
         
   
@@ -412,10 +385,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
         
           
-          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
             
   
   
@@ -433,8 +406,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
-          <label class="md-nav__title" for="__nav_6">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -677,6 +650,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#what-is-stored" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is stored
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -793,6 +777,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../integration/" class="md-nav__link">
         
   
@@ -843,10 +855,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
         
           
-          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
             
   
   
@@ -864,8 +876,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_7">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1134,6 +1146,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../api/migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/logging/" class="md-nav__link">
         
   
@@ -1349,6 +1389,17 @@
     <span class="md-ellipsis">
       
         Example: omop_emb
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-is-stored" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is stored
       
     </span>
   </a>
@@ -1626,6 +1677,7 @@ Three are implemented today:</p>
 </tr>
 </tbody>
 </table>
+<p>No two <code>[databases.*]</code> entries may use the same schema on one physical database. See <a href="../architecture/#entry-exclusivity">Config-time validation</a> for what is allowed.</p>
 <p>A <code>RefTo</code> naming one kind rejects an entry of the other, at construction time, with a "wrong kind" error distinct from "doesn't exist" (<code>mismatched_kind_refs</code>).</p>
 <p><code>omop-config databases add</code> is a group with one subcommand per kind. Each subcommand only declares the fields that kind actually has. Every example below pairs the resulting TOML with the CLI command that produces it.</p>
 <h3 id="example-a-generic-database-eg-a-vector-stores-own-tables">Example: a generic database (e.g. a vector store's own tables)<a class="headerlink" href="#example-a-generic-database-eg-a-vector-stores-own-tables" title="Permanent link">&para;</a></h3>
@@ -1844,6 +1896,16 @@ Three are implemented today:</p>
 <span class="n">embedding_model_name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;embedding-model&quot;</span>
 <span class="n">vector_store_name</span><span class="w">    </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;vector_store&quot;</span>
 </code></pre></div>
+<h3 id="what-is-stored">What is stored<a class="headerlink" href="#what-is-stored" title="Permanent link">&para;</a></h3>
+<p>A section holds every value of the package, defaults included. <code>omop-config configure</code> writes each field that is not <code>None</code> under its own name, so the installation keeps the values it was configured with when a package upgrade changes a default. A field set to <code>None</code> has no key and is listed under <code>_unset</code> instead, so a later save does not fill in its default again. A package reads only what is stored: a field under <code>_unset</code> is <code>None</code>, and a field that is neither stored nor listed is an error naming the field and asking you to run <code>omop-config configure &lt;tool&gt;</code>, or <code>--defaults</code> to keep the stored values and take the defaults for the rest. A package release that adds a field therefore needs a reconfigure.</p>
+<p>At a prompt, connection, database, model and package fields behave the same:</p>
+<ul>
+<li>Enter keeps the stored value, keeps <code>None</code> for a field under <code>_unset</code>, or takes the default when nothing is stored.</li>
+<li>Typing a value stores it.</li>
+<li>Typing <code>None</code> unsets a field that accepts <code>None</code>: its key is removed and the field is listed under <code>_unset</code>. A sensitive field hides what is typed.</li>
+</ul>
+<p><code>omop-config configure &lt;tool&gt; --defaults</code> does the same without prompting, which suits CI and container builds. A package field cannot declare an <code>alias</code> or <code>validation_alias</code>. A renamed field is a breaking change that needs a reconfigure.</p>
+<p>Keys that are not fields of the installed package are kept, because another environment or a newer package version may use them. <code>omop-config configure</code> names them after saving. <code>omop-config prune</code> lists them for every installed package, and <code>omop-config prune --apply</code> removes them. Pruning with an older package version removes keys that a newer version uses, so check the list first.</p>
 <hr />
 <h2 id="logging"><code>[logging]</code><a class="headerlink" href="#logging" title="Permanent link">&para;</a></h2>
 <p>Controls log output for <code>oa_configurator</code> and any consuming packages. Defaults to WARNING with no handler until <code>configure_logging()</code> is called.</p>

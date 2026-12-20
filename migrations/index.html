@@ -1,0 +1,1545 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A tool to generate configuration files for OMOP data model database and logging configuration focused on omop-alchemy.">
+      
+      
+      
+        <link rel="canonical" href="https://AustralianCancerDataNetwork.github.io/oa-configurator/migrations/">
+      
+      
+        <link rel="prev" href="../logging/">
+      
+      
+        <link rel="next" href="../integration/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Schema Migrations - oa-configurator</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#schema-migrations" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="oa-configurator" class="md-header__button md-logo" aria-label="oa-configurator" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            oa-configurator
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Schema Migrations
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="blue"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="light-blue"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/AustralianCancerDataNetwork/oa-configurator" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oa-configurator
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="oa-configurator" class="md-nav__button md-logo" aria-label="oa-configurator" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    oa-configurator
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/AustralianCancerDataNetwork/oa-configurator" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oa-configurator
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrading-from-1.x/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading from 1.x
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../config-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Config File Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../inline-usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inline & Session Usage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../logging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Logging
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema Migrations
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#define-a-spec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Define a spec
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schemas-an-engine-hosts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schemas an engine hosts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-revisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write revisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-revisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run revisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#check-a-database-when-it-is-opened" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check a database when it is opened
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrade-a-database" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrade a database
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changes-that-are-safe-to-repeat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes that are safe to repeat
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#create-a-database" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Create a database
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#command-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Command line
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/loader/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Loader
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/persistence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Persistence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/stack-config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stack Config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/resources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resources
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/llm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/vector-stores/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vector Stores
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/resolver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resolver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/package-base/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PackageConfigBase
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/logging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Logging
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#define-a-spec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Define a spec
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schemas-an-engine-hosts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schemas an engine hosts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-revisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write revisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-revisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run revisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#check-a-database-when-it-is-opened" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check a database when it is opened
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrade-a-database" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrade a database
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changes-that-are-safe-to-repeat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes that are safe to repeat
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#create-a-database" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Create a database
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#command-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Command line
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href=".." class="md-path__link">
+        
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      <li class="md-path__item">
+        <a href="../config-reference/" class="md-path__link">
+          
+  <span class="md-ellipsis">
+    User Guide
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="schema-migrations">Schema migrations<a class="headerlink" href="#schema-migrations" title="Permanent link">&para;</a></h1>
+<p><code>oa_configurator.migrations</code> gives a package versioned schema changes on Alembic. The package ships a directory of revision files and builds one <code>MigrationSpec</code>. oa-configurator supplies the runner, the revision gate, the command line and the revision scaffold. Alembic is used as a library, so there is no <code>alembic.ini</code> and no <code>env.py</code> to maintain.</p>
+<h2 id="define-a-spec">Define a spec<a class="headerlink" href="#define-a-spec" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">oa_configurator</span><span class="w"> </span><span class="kn">import</span> <span class="n">Role</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oa_configurator.migrations</span><span class="w"> </span><span class="kn">import</span> <span class="n">MigrationSpec</span>
+
+<span class="n">SPEC</span> <span class="o">=</span> <span class="n">MigrationSpec</span><span class="p">(</span>
+    <span class="n">name</span><span class="o">=</span><span class="s2">&quot;widget store&quot;</span><span class="p">,</span>
+    <span class="n">versions</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="vm">__file__</span><span class="p">)</span><span class="o">.</span><span class="n">parent</span> <span class="o">/</span> <span class="s2">&quot;versions&quot;</span><span class="p">,</span>
+    <span class="n">version_table</span><span class="o">=</span><span class="s2">&quot;my_package_alembic_version&quot;</span><span class="p">,</span>
+    <span class="n">schema_tags</span><span class="o">=</span><span class="nb">frozenset</span><span class="p">({</span><span class="n">Role</span><span class="o">.</span><span class="n">PRIMARY</span><span class="p">}),</span>
+<span class="p">)</span>
+</code></pre></div>
+<p><code>schema_tags</code> are the schema tags the package's tables live in, including tables the package builds at runtime. The spec versions only the schemas that host one of them, so a package with tables only in the primary schema never writes to the vocab schema.</p>
+<p>A package has one chain of revisions. The revision is a fact about a schema, so it is stored in a version table inside each schema the package's tables live in, one row holding the id of the last applied revision. The table has the same name in every schema, so nothing is keyed by the name of a <code>[databases.*]</code> entry. It travels with the schema: it is gone when the schema is dropped, a renamed schema keeps it, and two entries that share a schema share its revision.</p>
+<p><code>version_table</code> is the package's prefix followed by <code>_alembic_version</code>, and never the bare <code>alembic_version</code>, which another package may use. A dialect without schemas, such as SQLite, has one namespace, so one table results and no second spec may use the name.</p>
+<h2 id="schemas-an-engine-hosts">Schemas an engine hosts<a class="headerlink" href="#schemas-an-engine-hosts" title="Permanent link">&para;</a></h2>
+<p><code>hosted_schemas(bind)</code> lists the physical schemas an engine built by <code>create_engine()</code> hosts, each with the schema tags that live there. A colocated CDM entry is one schema with the primary, results and vocab tags. A split entry has the vocab tag in its own schema on the vocab engine. An engine hosts only the tags of the connection it logs in as, so with two logins on one database each engine versions only its own schemas. A schema claim adds its tag to the schema it names. SQLite has the one schema <code>None</code>. A bind that <code>create_engine()</code> did not build is refused, since it hosts no tags.</p>
+<p><code>spec.at_each_schema(bind)</code> gives the spec at each of those schemas that hosts one of its <code>schema_tags</code>, and <code>spec.at_schema(schema, tags)</code> at one of them. The functions that read or change one schema take such a <code>SpecAtSchema</code>. The gate, <code>upgrade_or_stamp</code> and the command line act on every schema <code>at_each_schema</code> gives. Each schema is gated and upgraded on its own, and a revision asks with <code>hosts(tag)</code> whether the schema it runs in hosts a tag of the spec, so it touches only the tables that live there.</p>
+<p>Binds are an <code>Engine</code>, a <code>Connection</code> or a <code>Session</code>.</p>
+<h2 id="write-revisions">Write revisions<a class="headerlink" href="#write-revisions" title="Permanent link">&para;</a></h2>
+<p>Revisions are files named <code>NNNN_slug.py</code> with sequential four digit ids. Order comes from <code>down_revision</code>, not from the file name.</p>
+<div class="highlight"><pre><span></span><code><span class="sd">&quot;&quot;&quot;Add the widget table.&quot;&quot;&quot;</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">sqlalchemy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sa</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">oa_configurator</span><span class="w"> </span><span class="kn">import</span> <span class="n">Role</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">oa_configurator.migrations</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_table_if_missing</span>
+
+<span class="n">revision</span> <span class="o">=</span> <span class="s2">&quot;0002&quot;</span>
+<span class="n">down_revision</span> <span class="o">=</span> <span class="s2">&quot;0001&quot;</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">upgrade</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">create_table_if_missing</span><span class="p">(</span>
+        <span class="s2">&quot;widget&quot;</span><span class="p">,</span>
+        <span class="n">sa</span><span class="o">.</span><span class="n">Column</span><span class="p">(</span><span class="s2">&quot;id&quot;</span><span class="p">,</span> <span class="n">sa</span><span class="o">.</span><span class="n">Integer</span><span class="p">,</span> <span class="n">primary_key</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span>
+        <span class="n">schema_tag</span><span class="o">=</span><span class="n">Role</span><span class="o">.</span><span class="n">PRIMARY</span><span class="p">,</span>
+    <span class="p">)</span>
+</code></pre></div>
+<p>A revision runs once in each schema the spec is at. The helpers below change a table only in the schema that hosts its tag. A change made with Alembic's <code>op</code> directly asks <code>hosts(tag)</code> first and resolves the tag with <code>revision_schema(tag)</code>.</p>
+<p><code>new_revision(SPEC, "Add the widget table")</code> writes the next file with the right ids, and <code>my-package migrate new "Add the widget table"</code> does the same when the command line is built with <code>include_new=True</code>. <code>validate_chain(SPEC)</code> belongs in the package's tests: it fails on branches, gaps in the ids and file names that do not match their revision.</p>
+<p>Each revision commits on its own when the runner is given an <code>Engine</code>, so a failure at <code>0003</code> leaves <code>0002</code> applied and recorded. Given a <code>Connection</code> or <code>Session</code>, the runner takes part in the caller's transaction.</p>
+<p>A revision that needs something only the caller has, such as a session on another database, reads it with <code>revision_extra("name")</code>. The caller passes <code>extras={"name": ...}</code> to <code>upgrade</code>. A revision that did not get its extra fails with a message naming it.</p>
+<h2 id="run-revisions">Run revisions<a class="headerlink" href="#run-revisions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>current_revision(spec_at_schema, bind)</code></td>
+<td>Revision recorded in one schema, or <code>None</code></td>
+</tr>
+<tr>
+<td><code>head_revision(spec)</code></td>
+<td>Latest revision in the package</td>
+</tr>
+<tr>
+<td><code>history(spec)</code></td>
+<td>All revisions, oldest first</td>
+</tr>
+<tr>
+<td><code>pending(spec_at_schema, bind, target)</code></td>
+<td>Revisions an upgrade of one schema would apply</td>
+</tr>
+<tr>
+<td><code>upgrade(spec_at_schema, bind, target, extras=...)</code></td>
+<td>Apply revisions to one schema up to <code>target</code> (default <code>"head"</code>)</td>
+</tr>
+<tr>
+<td><code>stamp(spec_at_schema, bind, revision)</code></td>
+<td>Record a revision in one schema without running anything</td>
+</tr>
+<tr>
+<td><code>downgrade(spec_at_schema, bind, target)</code></td>
+<td>Reverse revisions in one schema, when the spec sets <code>downgrade=True</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>spec_at_schema</code> is <code>spec.at_schema(schema, tags)</code> or an item of <code>spec.at_each_schema(bind)</code>. Downgrade is off unless the spec turns it on. Even then a revision without a <code>downgrade()</code> stops the run before anything changes.</p>
+<p>A login that cannot write a schema it has to change gets a <code>MigrationError</code> naming the schema and the login, which says that a user with write access must run the upgrade. Opening an engine reads the revision, which needs only <code>SELECT</code> on the version table. On Postgres every upgrade and stamp grants <code>SELECT</code> on it to <code>PUBLIC</code>, so a reader granted access before the table existed can still read it. The table holds only a revision id, and a login still needs <code>USAGE</code> on the schema to reach it. A login that cannot read it anyway gets a <code>MigrationError</code> naming the grant to run.</p>
+<h2 id="check-a-database-when-it-is-opened">Check a database when it is opened<a class="headerlink" href="#check-a-database-when-it-is-opened" title="Permanent link">&para;</a></h2>
+<p>A package decides what "new" means for its own database. <code>holds_no_tables_of</code> finds a schema new when none of the tables of a metadata under the tags it hosts exist there. A package whose data decides it passes its own function.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">partial</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">sqlalchemy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sa</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">oa_configurator.migrations</span><span class="w"> </span><span class="kn">import</span> <span class="n">SchemaRevisionError</span><span class="p">,</span> <span class="n">ensure_revision</span><span class="p">,</span> <span class="n">holds_no_tables_of</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">my_package.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">Base</span>
+
+
+<span class="c1"># Each package defines its own error so existing `except RuntimeError` handlers keep working.</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">WidgetStoreVersionError</span><span class="p">(</span><span class="n">SchemaRevisionError</span><span class="p">,</span> <span class="ne">RuntimeError</span><span class="p">):</span>
+    <span class="k">pass</span>
+
+
+<span class="n">is_new</span> <span class="o">=</span> <span class="n">partial</span><span class="p">(</span><span class="n">holds_no_tables_of</span><span class="p">,</span> <span class="n">metadata</span><span class="o">=</span><span class="n">Base</span><span class="o">.</span><span class="n">metadata</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">open_store</span><span class="p">(</span><span class="n">engine</span><span class="p">:</span> <span class="n">sa</span><span class="o">.</span><span class="n">Engine</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">writable</span><span class="p">:</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">ensure_revision</span><span class="p">(</span>
+        <span class="n">SPEC</span><span class="p">,</span>
+        <span class="n">engine</span><span class="p">,</span>
+        <span class="n">is_new</span><span class="o">=</span><span class="n">is_new</span><span class="p">,</span>
+        <span class="n">hint</span><span class="o">=</span><span class="s2">&quot;Run `my-package migrate upgrade`.&quot;</span><span class="p">,</span>
+        <span class="n">writable</span><span class="o">=</span><span class="n">writable</span><span class="p">,</span>
+        <span class="n">error</span><span class="o">=</span><span class="n">WidgetStoreVersionError</span><span class="p">,</span>
+    <span class="p">)</span>
+</code></pre></div>
+<p><code>ensure_revision</code> checks every schema of the spec against the head before it stamps any. It raises when one is behind, ahead of the installed code, or has no recorded revision although it already holds data, and the message names the schema. The error carries <code>current</code> and <code>expected</code>, and is the class passed as <code>error</code>, so a package can raise its own. <code>is_new</code> receives the bind and the schema, and is called only when that schema records no revision. A new schema is stamped at the head when <code>writable</code> is true and left alone otherwise. Two writers that open the same new schema at once may both try to stamp it. The one whose stamp fails finds the revision recorded and carries on, whatever error its database raised. Alembic keeps the running migration in process-wide state, so the runner lets one Alembic command run at a time in a process. It returns the status of each schema.</p>
+<p><code>revision_status(spec_at_schema, bind)</code> returns the same comparison for one schema without raising: a <code>RevisionStatus</code> with the recorded and expected revision, a <code>RevisionState</code> (<code>MATCHED</code>, <code>NEW</code>, <code>UNVERSIONED</code>, <code>BEHIND</code> or <code>AHEAD</code>) and a message. Use it to report on a schema.</p>
+<h2 id="upgrade-a-database">Upgrade a database<a class="headerlink" href="#upgrade-a-database" title="Permanent link">&para;</a></h2>
+<p><code>upgrade_or_stamp(spec, bind, target, is_new=..., dry_run=...)</code> brings every schema of the spec to <code>target</code>. A new schema is stamped at <code>target</code> instead of replaying the history. It returns an <code>UpgradeResult</code> for each schema, with the revisions applied or the revision stamped. With <code>dry_run=True</code> nothing changes and the results say what would happen.</p>
+<p>Each schema is upgraded in its own transactions. Schemas on different databases cannot be changed atomically, so a failure leaves the schemas not yet reached behind. The gate reports them and running the upgrade again continues, which is why revisions are written to be repeatable.</p>
+<h2 id="changes-that-are-safe-to-repeat">Changes that are safe to repeat<a class="headerlink" href="#changes-that-are-safe-to-repeat" title="Permanent link">&para;</a></h2>
+<p>A database created at a later layout still replays every revision from the start, so a revision checks before it changes. Call these from inside <code>upgrade()</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>has_table(name, schema_tag=...)</code></td>
+<td>Whether the table exists</td>
+</tr>
+<tr>
+<td><code>has_column(table, column, schema_tag=...)</code></td>
+<td>Whether the table has the column</td>
+</tr>
+<tr>
+<td><code>create_table_if_missing(name, *columns, schema_tag=...)</code></td>
+<td>Create the table unless it exists or the running schema does not host the tag</td>
+</tr>
+<tr>
+<td><code>add_column_if_missing(table, column, schema_tag=...)</code></td>
+<td>Add the column unless it exists or the running schema does not host the tag</td>
+</tr>
+<tr>
+<td><code>revision_schema(tag)</code></td>
+<td>Physical schema of a schema tag on the running connection</td>
+</tr>
+</tbody>
+</table>
+<p>Each helper resolves the tag to the physical schema itself, because Alembic builds <code>ALTER TABLE</code> from the name it is given and the connection's schema translate map does not rewrite it.</p>
+<h2 id="create-a-database">Create a database<a class="headerlink" href="#create-a-database" title="Permanent link">&para;</a></h2>
+<p><code>create_db(resolved, metadata, schema_claims=..., migrations=...)</code> creates every schema-tagged table of <code>metadata</code> on the databases a resolved database spans, routing each tag to the database that hosts it. Each spec in <code>migrations</code> is stamped at its head in every hosted schema that held none of the metadata's tables beforehand, as <code>holds_no_tables_of</code> decides, and records no revision for it, because that schema was created at the current layout. A schema that already held tables is left unversioned, since its tables may predate the current layout. Upgrade or stamp it with the command line. The revisions are written before the tables, in one transaction per database, so a failed stamp or a failed table creation leaves no tables behind, also on SQLite. <code>schema_claims</code> are added to the engines it builds. <code>create_tables(connection, tables, resolved=...)</code> creates a given set of tables on one connection and leaves out foreign keys to a database that cannot hold them.</p>
+<h2 id="command-line">Command line<a class="headerlink" href="#command-line" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">typer</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">oa_configurator.migrations</span><span class="w"> </span><span class="kn">import</span> <span class="n">build_migration_app</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">open_engine</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">sa</span><span class="o">.</span><span class="n">Engine</span><span class="p">:</span>
+    <span class="k">return</span> <span class="n">sa</span><span class="o">.</span><span class="n">create_engine</span><span class="p">(</span><span class="s2">&quot;sqlite:///widgets.db&quot;</span><span class="p">)</span>
+
+
+<span class="n">app</span> <span class="o">=</span> <span class="n">typer</span><span class="o">.</span><span class="n">Typer</span><span class="p">()</span>
+<span class="n">app</span><span class="o">.</span><span class="n">add_typer</span><span class="p">(</span>
+    <span class="n">build_migration_app</span><span class="p">(</span><span class="n">SPEC</span><span class="p">,</span> <span class="n">open_engine</span><span class="o">=</span><span class="n">open_engine</span><span class="p">,</span> <span class="n">command</span><span class="o">=</span><span class="s2">&quot;my-package migrate&quot;</span><span class="p">,</span> <span class="n">is_new</span><span class="o">=</span><span class="n">is_new</span><span class="p">),</span>
+    <span class="n">name</span><span class="o">=</span><span class="s2">&quot;migrate&quot;</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre></div>
+<p>The app has <code>history</code>, <code>status</code> (exit code 1 when an upgrade is needed), <code>upgrade [--to] [--dry-run]</code> and <code>stamp</code>. <code>downgrade</code> is added when the spec supports it, and <code>new</code> when <code>include_new=True</code>. The commands that touch a database act on every schema of the spec and name the schema they report on. The commands dispose the engine that <code>open_engine</code> returns.</p>
+<p><code>is_new</code> is optional. With it, a new schema needs no upgrade: <code>status</code> reports it as fine and <code>upgrade</code> records the head instead of replaying the history, as <code>upgrade_or_stamp</code> does. Without it, a schema that records no revision is treated as old and every revision runs. Add package specific commands to the returned app as to any Typer app.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.expand", "navigation.path", "navigation.top", "content.code.copy", "content.code.annotate", "content.tabs.link"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="https://unpkg.com/mermaid@10/dist/mermaid.min.js"></script>
+      
+        <script src="../js/mermaid-init.js"></script>
+      
+    
+  </body>
+</html>

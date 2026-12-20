@@ -16,7 +16,7 @@
         <link rel="prev" href="../resolver/">
       
       
-        <link rel="next" href="../logging/">
+        <link rel="next" href="../migrations/">
       
       
         
@@ -343,33 +343,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../migration-1.0/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Migrating from 0.x
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../upgrading-from-1.x/" class="md-nav__link">
         
   
@@ -412,10 +385,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
         
           
-          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
             
   
   
@@ -433,8 +406,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -563,6 +536,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../integration/" class="md-nav__link">
         
   
@@ -613,10 +614,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
         
           
-          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
             
   
   
@@ -634,8 +635,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
-          <label class="md-nav__title" for="__nav_7">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -955,8 +956,52 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Plan a change for review">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#defaults-and-unknown-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Defaults and unknown keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#remove-unknown-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remove unknown keys
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Remove unknown keys">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#oa_configurator.package_base.PackageConfigBase.__pydantic_init_subclass__" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        __pydantic_init_subclass__
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#oa_configurator.package_base.PackageConfigBase.commit_section" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        commit_section
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#oa_configurator.package_base.PackageConfigBase.configure_logging" class="md-nav__link">
@@ -1014,10 +1059,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#oa_configurator.package_base.PackageConfigBase.to_extra_dict" class="md-nav__link">
+  <a href="#oa_configurator.package_base.PackageConfigBase.unknown_keys" class="md-nav__link">
     <span class="md-ellipsis">
       
-        to_extra_dict
+        unknown_keys
       
     </span>
   </a>
@@ -1055,6 +1100,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1141,8 +1214,52 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Plan a change for review">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#defaults-and-unknown-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Defaults and unknown keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#remove-unknown-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remove unknown keys
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Remove unknown keys">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#oa_configurator.package_base.PackageConfigBase.__pydantic_init_subclass__" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        __pydantic_init_subclass__
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#oa_configurator.package_base.PackageConfigBase.commit_section" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        commit_section
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#oa_configurator.package_base.PackageConfigBase.configure_logging" class="md-nav__link">
@@ -1200,10 +1317,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#oa_configurator.package_base.PackageConfigBase.to_extra_dict" class="md-nav__link">
+  <a href="#oa_configurator.package_base.PackageConfigBase.unknown_keys" class="md-nav__link">
     <span class="md-ellipsis">
       
-        to_extra_dict
+        unknown_keys
       
     </span>
   </a>
@@ -1313,6 +1430,11 @@
 <h2 id="plan-a-change-for-review">Plan a change for review<a class="headerlink" href="#plan-a-change-for-review" title="Permanent link">&para;</a></h2>
 <p>Use <code>plan_configure()</code> when your application needs to preview a change before the user approves it. Pass the current stack and the proposed package values; the function returns a new, fully validated <code>StackConfig</code> and leaves the current object unchanged, even when planning fails. Nested dictionaries can create or update entries reached through <code>RefTo</code> fields, which lets a UI submit one complete proposal instead of reproducing oa-configurator's schema traversal.</p>
 <p>Planning never reads or writes the active configuration file. The returned candidate keeps <code>loaded_path</code> as provenance, but your application still decides whether and when to call <code>save_stack_config()</code>. Failures are ordinary <code>ConfigurationError</code> or <code>PackageConfigInvalidError</code> exceptions: this API does not print CLI guidance or raise <code>typer.Exit</code>.</p>
+<h2 id="defaults-and-unknown-keys">Defaults and unknown keys<a class="headerlink" href="#defaults-and-unknown-keys" title="Permanent link">&para;</a></h2>
+<p>A planned section holds every field that is not <code>None</code>: the proposed values, the stored ones, and the class default for any other field that was not set to <code>None</code> before. Fields set to <code>None</code> are listed under <code>_unset</code>. Stored keys that are not fields are left as they are.</p>
+<p><code>PackageConfigBase.unknown_keys()</code> names those keys, with a dotted path for a key inside the table of a nested model field (e.g. <code>llm.old_key</code>). Only names are reported, never values.</p>
+<h2 id="remove-unknown-keys">Remove unknown keys<a class="headerlink" href="#remove-unknown-keys" title="Permanent link">&para;</a></h2>
+<p><code>prune_unknown_keys()</code> takes a stack and the installed package classes and returns a <code>PruneReport</code> with a validated copy of the stack without the keys that are not fields of those classes, and the removed names per tool. It does not alter the input and writes nothing. Sections without a class in the list are left alone. The CLI equivalent is <code>omop-config prune</code>, which only lists until <code>--apply</code> is passed.</p>
 
 
 <div class="doc doc-object doc-class">
@@ -1322,7 +1444,7 @@
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="oa_configurator.refs.SecretSafeBaseModel">SecretSafeBaseModel</span></code></p>
+              Bases: <code><span title="oa_configurator.sensitive.SecretSafeBaseModel">SecretSafeBaseModel</span></code></p>
 
 
 
@@ -1338,6 +1460,10 @@ resolves, raising :exc:<code>ConfigurationError</code> if not. There is no separ
 "required"/"owned" declaration. The field itself is the declaration,
 and two packages share an entry simply by their fields resolving to the
 same name.</p>
+<p>A field is stored under its own name, so a subclass cannot declare
+aliases. A field set to <code>None</code> is not stored and is listed under
+<code>unset_key</code> instead, so a field that is neither stored nor listed is
+one the package added after the section was configured.</p>
 
 
 <p><span class="doc-section-title">Attributes:</span></p>
@@ -1375,6 +1501,18 @@ is always included; only list additional roots here, e.g.
               </div>
             </td>
           </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="oa_configurator.package_base.PackageConfigBase.unset_key">unset_key</span></code></td>
+            <td>
+                  <code><span title="str">str</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Key of the list of fields set to <code>None</code> in the section. Field names
+cannot start with an underscore, so it never names a field.</p>
+              </div>
+            </td>
+          </tr>
       </tbody>
     </table>
 
@@ -1398,6 +1536,178 @@ is always included; only list additional roots here, e.g.
 
 
 
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="oa_configurator.package_base.PackageConfigBase.__pydantic_init_subclass__" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">__pydantic_init_subclass__</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-classmethod"><code>classmethod</code></small>
+  </span>
+
+<a href="#oa_configurator.package_base.PackageConfigBase.__pydantic_init_subclass__" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">__pydantic_init_subclass__</span><span class="p">(</span><span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Refuse a subclass whose fields declare an alias.</p>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="TypeError">TypeError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If a field has an <code>alias</code> or <code>validation_alias</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="oa_configurator.package_base.PackageConfigBase.commit_section" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">commit_section</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-classmethod"><code>classmethod</code></small>
+  </span>
+
+<a href="#oa_configurator.package_base.PackageConfigBase.commit_section" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">commit_section</span><span class="p">(</span>
+    <span class="n">config</span><span class="p">:</span> <span class="n">StackConfig</span><span class="p">,</span> <span class="n">changes</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Self</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Write <em>changes</em> to the stored section and validate.</p>
+<p>A field that is neither stored, set to <code>None</code> before, nor in
+<em>changes</em> takes its default. Every field is then stored in its
+validated form, except that a <code>None</code> value removes the key and lists
+the field under :attr:<code>unset_key</code>. Keys that are not fields are left
+as they are, also inside the table of a nested model field. <em>config</em>
+is modified in place.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>config</code>
+            </td>
+            <td>
+                  <code><span title="oa_configurator.stack_config.StackConfig">StackConfig</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The stack holding the section.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>changes</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Mapping">Mapping</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>New values keyed by field name. <code>None</code> unsets the field.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="typing.Self">Self</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The validated section.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="oa_configurator.issues.ConfigurationError">ConfigurationError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If the section fails validation.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
 
 <div class="doc doc-object doc-function">
 
@@ -1566,11 +1876,13 @@ resolved config (e.g. <code>MyPackageConfig.get_config().cdm_db</code>).</p>
 
     <div class="doc doc-contents ">
 
-        <p>Resolve this package's own fields: flag (<code>--set</code> or the field's
-own auto-generated flag), then stored, then an interactive prompt
-(seeded with the stored value as its default when one exists),
+        <p>Return the changes to this package's fields: flag (<code>--set</code> or the
+field's own auto-generated flag), then an interactive prompt,
 recursing into any <code>RefTo</code>-marked field via the generic resolver
 machinery in :mod:<code>~oa_configurator.resolver</code>.</p>
+<p>Only flagged values and answered fields are returned. At a prompt,
+Enter keeps the stored value, or the default when nothing is stored,
+and <code>None</code> returns <code>None</code> for a field that admits it.</p>
 <p>A <code>RefTo</code>-marked field's <code>set_dict</code> value may also be a nested
 <code>dict</code> instead of a plain string, built from repeated
 <code>--set field.subfield=value</code> CLI flags. Using a nested dict
@@ -1598,7 +1910,7 @@ instead of requiring it to already exist.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The current StackConfig, used to read any already-stored extras.</p>
+                <p>The current StackConfig, used to read the stored values.</p>
               </div>
             </td>
             <td>
@@ -1632,12 +1944,7 @@ field only) a nested <code>dict</code> of the target's own field values.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Whether to prompt for fields not covered by set_dict or stored
-config, and whether an already-stored value is offered as a
-re-promptable default rather than reused silently.
-Non-interactively, fields covered by neither are simply omitted
-(they fall back to the field's own pydantic default when the
-config class is loaded).</p>
+                <p>Whether to prompt for fields not covered by set_dict.</p>
               </div>
             </td>
             <td>
@@ -1663,7 +1970,7 @@ config class is loaded).</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Resolved extra field values, keyed by field name.</p>
+                <p>New values keyed by field name. <code>None</code> unsets the field.</p>
               </div>
             </td>
           </tr>
@@ -1730,17 +2037,23 @@ stack config file.</p>
 <div class="doc doc-object doc-function">
 
 
-<h3 id="oa_configurator.package_base.PackageConfigBase.to_extra_dict" class="doc doc-heading">
-            <span class="doc doc-object-name doc-function-name">to_extra_dict</span>
+<h3 id="oa_configurator.package_base.PackageConfigBase.unknown_keys" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">unknown_keys</span>
 
 
-<a href="#oa_configurator.package_base.PackageConfigBase.to_extra_dict" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><span class="nf">to_extra_dict</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-classmethod"><code>classmethod</code></small>
+  </span>
+
+<a href="#oa_configurator.package_base.PackageConfigBase.unknown_keys" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><span class="nf">unknown_keys</span><span class="p">(</span><span class="n">config</span><span class="p">:</span> <span class="n">StackConfig</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>Serialize back to the dict stored under <code>[tools.&lt;tool_name&gt;]</code>.</p>
+        <p>Return the stored <code>[tools.&lt;tool_name&gt;]</code> keys that are not fields.</p>
+<p>A key inside the table of a nested model field is named by its dotted
+path, e.g. <code>llm.old_key</code>. A model that accepts extra keys has none.</p>
 
 
     </div>
@@ -1910,11 +2223,13 @@ The message names the file and the offending field paths and nothing else.</p>
     <div class="doc doc-contents first">
 
         <p>Return a complete validated package candidate without file I/O.</p>
+<p>Values passed in <em>set_dict</em> are written, and every field that is not
+stored takes its default and is written too. Stored keys that are not
+fields are kept; :meth:<code>PackageConfigBase.unknown_keys</code> names them.</p>
 <p>The input stack is deep-copied before field resolution, including nested
-<code>RefTo</code> creation or updates. The returned stack contains pydantic-
-normalized package values and preserves the input's <code>loaded_path</code> as
-provenance. The caller's stack remains unchanged on success and failure.
-Nothing is printed.</p>
+<code>RefTo</code> creation or updates. The returned stack preserves the input's
+<code>loaded_path</code> as provenance and the caller's stack remains unchanged on
+success and failure. Nothing is printed.</p>
 
 
 <p><span class="doc-section-title">Raises:</span></p>
@@ -1949,6 +2264,103 @@ Nothing is printed.</p>
       </tbody>
     </table>
 
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+
+
+    <div class="doc doc-contents first">
+
+        <p>Remove stored keys that the given package classes do not declare.</p>
+<p>Only <code>[tools.*]</code> sections that have a class in <em>package_configs</em> are
+touched, and only keys with no matching field, also inside the table of
+a nested model field. The input is left
+unchanged and nothing is written to disk. A key unknown to this version
+may belong to a newer one that shares the file.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+
+    <div class="doc doc-contents first">
+
+
+
+        <p>The result of :func:<code>prune_unknown_keys</code>.</p>
+
+
+<p><span class="doc-section-title">Attributes:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td><code><span title="oa_configurator.package_base.PruneReport.config">config</span></code></td>
+            <td>
+                  <code><span title="oa_configurator.stack_config.StackConfig">StackConfig</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A validated copy of the stack with the unknown keys removed. Left out
+of the repr because tool sections may hold secrets.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="oa_configurator.package_base.PruneReport.removed">removed</span></code></td>
+            <td>
+                  <code><span title="dict">dict</span>[<span title="str">str</span>, <span title="tuple">tuple</span>[<span title="str">str</span>, ...]]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Removed key names per tool name, as :meth:<code>PackageConfigBase.unknown_keys</code>
+names them. Values are never reported.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
 
     </div>
 

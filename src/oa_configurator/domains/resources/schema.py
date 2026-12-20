@@ -41,6 +41,7 @@ from .sql import (
     Role,
     _profile_for,
     connection_key,
+    enable_sqlite_foreign_keys,
     ensure_schema,
     fold_schema_name,
     is_ephemeral_url,
@@ -455,9 +456,33 @@ def without_cross_engine_foreign_keys(
         The copies, in input order, all in one fresh MetaData so a surviving
         foreign key resolves its target at DDL compilation. The originals
         and their MetaData are never mutated.
+
+    Notes
+    -----
+    ``Table.to_metadata()`` rebuilds column types without their
+    ``with_variant()`` overrides and regenerates type-bound constraints (for
+    example an Enum CHECK) only from the rebuilt type. Each copy therefore gets
+    the original column types back and has its type-bound constraints replaced
+    by the original's, so both sets are identical. A column whose original type
+    is still unresolved, a foreign key to a table in another MetaData, keeps the
+    type its copy resolved against the copied target.
     """
     target = sa.MetaData()
+    tables = list(tables)
     copies = [table.to_metadata(target) for table in tables]
+    for original, copied in zip(tables, copies):
+        for column in copied.columns:
+            original_type = original.columns[column.key].type
+            if not isinstance(original_type, sa.types.NullType):
+                column.type = original_type
+        for constraint in tuple(copied.constraints):
+            if constraint._type_bound:
+                copied.constraints.discard(constraint)
+        for constraint in original.constraints:
+            if constraint._type_bound:
+                copied.append_constraint(
+                    constraint._copy(schema=copied.schema, target_table=copied)
+                )
     for copied in copies:
         for constraint in tuple(copied.foreign_key_constraints):
             if not _crosses_fk_boundary(constraint, resolved, physical_schemas):
@@ -956,12 +981,20 @@ class ResolvedConnection:
         so it can be disabled when the database is known to be reliable
         and the application is latency-sensitive using ``**kwargs``.
 
+        A SQLite engine enables foreign key enforcement on every connection,
+        as PostgreSQL and DuckDB enforce theirs. SQLite leaves it off unless
+        ``PRAGMA foreign_keys`` is set on each connection. A connect listener
+        attached to the returned engine runs afterwards and can change it.
+
         Returns
         -------
         sqlalchemy.engine.Engine
         """
         kwargs.setdefault("pool_pre_ping", True)
-        return sa.create_engine(self._engine_url, **kwargs)
+        engine = sa.create_engine(self._engine_url, **kwargs)
+        if self.dialect_name == Dialect.SQLITE:
+            event.listens_for(engine, "connect")(enable_sqlite_foreign_keys)
+        return engine
 
     @property
     def dialect_name(self) -> str:

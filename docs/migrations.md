@@ -133,7 +133,10 @@ A database created at a later layout still replays every revision from the start
 | `has_column(table, column, schema_tag=...)` | Whether the table has the column |
 | `create_table_if_missing(name, *columns, schema_tag=...)` | Create the table unless it exists or the running schema does not host the tag |
 | `add_column_if_missing(table, column, schema_tag=...)` | Add the column unless it exists or the running schema does not host the tag |
+| `drop_column_if_exists(table, column, schema_tag=...)` | Drop the column and the indexes on it, if the table has the column and the running schema hosts the tag |
 | `revision_schema(tag)` | Physical schema of a schema tag on the running connection |
+
+DuckDB cannot alter a table that has an index, so `drop_column_if_exists` rebuilds the table there and keeps its other indexes.
 
 Each helper resolves the tag to the physical schema itself, because Alembic builds `ALTER TABLE` from the name it is given and the connection's schema translate map does not rewrite it.
 

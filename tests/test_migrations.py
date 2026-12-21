@@ -29,6 +29,7 @@ from oa_configurator import (
     physical_schema_of,
 )
 from oa_configurator.config import OAConfiguratorConfig
+from oa_configurator.domains.resources.sql import Dialect
 from oa_configurator.migrations import (
     BASE,
     MigrationError,
@@ -666,6 +667,81 @@ class TestDdl:
             "extra",
         }
         assert not inspector.has_table(f"{table}_elsewhere", schema=schema)
+
+    def test_drop_column_keeps_the_rows_and_the_other_indexes(
+        self, migration_engine, toy, tmp_path
+    ):
+        spec = toy(tmp_path, count=0)
+        table = f"toy_{uuid.uuid4().hex[:8]}_drop"
+        self.revision(
+            spec,
+            f"""
+            from oa_configurator import Role
+            from oa_configurator.migrations import (
+                create_table_if_missing,
+                drop_column_if_exists,
+                has_column,
+            )
+            tag = Role.PRIMARY
+            create_table_if_missing(
+                "{table}",
+                sa.Column("id", sa.Integer, primary_key=True),
+                sa.Column("a", sa.Integer),
+                sa.Column("b", sa.Integer),
+                schema_tag=tag,
+            )
+            op.create_index("ix_{table}_a", "{table}", ["a"])
+            op.create_index("ix_{table}_ab", "{table}", ["a", "b"])
+            op.create_index("ix_{table}_b", "{table}", ["b"], unique=True)
+            op.get_bind().execute(sa.text("INSERT INTO {table} VALUES (1, 2, 3)"))
+            assert drop_column_if_exists("{table}", "a", schema_tag=tag)
+            assert not drop_column_if_exists("{table}", "a", schema_tag=tag)
+            assert not has_column("{table}", "a", schema_tag=tag)
+            assert not drop_column_if_exists("{table}", "b", schema_tag="unhosted")
+            """,
+        )
+
+        upgrade_or_stamp(spec, migration_engine)
+
+        inspector = sa.inspect(migration_engine)
+        schema = physical_schema_of(migration_engine)
+        assert {column["name"] for column in inspector.get_columns(table, schema=schema)} == {
+            "id",
+            "b",
+        }
+        assert {
+            index["name"]: index["unique"] for index in inspector.get_indexes(table, schema=schema)
+        } == {f"ix_{table}_b": True}
+        with migration_engine.connect() as connection:
+            assert connection.execute(sa.text(f"SELECT id, b FROM {table}")).all() == [(1, 3)]
+
+    def test_drop_column_keeps_expression_indexes_on_duckdb(self, migration_engine, toy, tmp_path):
+        if migration_engine.dialect.name != Dialect.DUCKDB:
+            pytest.skip("Only DuckDB rebuilds the table, and only it reflects expression indexes.")
+        spec = toy(tmp_path, count=0)
+        table = f"toy_{uuid.uuid4().hex[:8]}_expr"
+        self.revision(
+            spec,
+            f"""
+            from oa_configurator import Role
+            from oa_configurator.migrations import create_table_if_missing, drop_column_if_exists
+            create_table_if_missing(
+                "{table}",
+                sa.Column("id", sa.Integer),
+                sa.Column("name", sa.String),
+                schema_tag=Role.PRIMARY,
+            )
+            op.execute("CREATE INDEX ix_{table} ON {table} (lower(name))")
+            drop_column_if_exists("{table}", "id", schema_tag=Role.PRIMARY)
+            """,
+        )
+
+        upgrade_or_stamp(spec, migration_engine)
+
+        indexes = sa.inspect(migration_engine).get_indexes(
+            table, schema=physical_schema_of(migration_engine)
+        )
+        assert [index["name"] for index in indexes] == [f"ix_{table}"]
 
 
 class TestScaffold:

@@ -9,6 +9,7 @@ from .cli import build_migration_app
 from .ddl import (
     add_column_if_missing,
     create_table_if_missing,
+    drop_column_if_exists,
     has_column,
     has_table,
     revision_schema,
@@ -57,6 +58,7 @@ __all__ = [
     "create_table_if_missing",
     "current_revision",
     "downgrade",
+    "drop_column_if_exists",
     "ensure_revision",
     "has_column",
     "has_table",
